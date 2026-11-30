@@ -201,7 +201,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .nota small.ai::before{content:"ℹ "}
 .errors{background:var(--warn-soft);color:var(--warn);border-radius:10px;padding:10px 14px;font-size:14px}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
-/* login e equipe (notas compartilhadas em tempo real) */
+/* barra de tempo real */
 .login{position:fixed;inset:0;z-index:40;background:color-mix(in srgb,var(--brand) 92%,transparent);display:grid;place-items:center;padding:16px}
 .lbox{background:var(--surface);color:var(--ink);border-radius:14px;padding:24px;width:min(420px,100%);display:grid;gap:14px;border-top:4px solid var(--orange);box-shadow:0 20px 50px rgba(0,0,0,.35)}
 .lbox h2{font-family:var(--f-display);font-size:22px;margin:0}
@@ -280,19 +280,13 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
     <label class="fld" for="mes"><span>Mês de emissão</span><select id="mes"><option value="all">Todos os meses</option></select></label>
     <div class="store">
       <span class="savestate" id="saveState" role="status">Carregando notas salvas…</span>
-      <div class="userbar" id="userBar" hidden><span><span class="livedot" id="liveDot"></span><span id="userEmail"></span></span><button type="button" class="mini" id="eqBtn" hidden>Equipe</button><button type="button" class="mini" id="logoutBtn">Sair</button></div>
+      <div class="userbar" id="userBar" hidden><span><span class="livedot" id="liveDot"></span><span id="liveTxt">Conectando ao tempo real…</span></span></div>
       <div class="btns">
         <button type="button" class="mini" id="bkExport">Exportar backup</button>
         <label class="mini filebtn2" for="bkFile">Importar backup<input type="file" id="bkFile" accept=".json,application/json"></label>
       </div>
     </div>
   </div>
-  <section class="eqpanel" id="eqPanel" hidden>
-    <h3>Quem pode ver e editar as notas</h3>
-    <p class="pnote" style="margin:0">A pessoa cria a conta com o mesmo e-mail na tela de entrada. Tudo o que um muda aparece na hora para os outros.</p>
-    <ul class="eqlist" id="eqList"></ul>
-    <form class="eqadd" id="eqForm"><input type="email" id="eqEmail" placeholder="email@empresa.com.br" required><label class="chk" style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="eqAdmin"> pode liberar outros</label><button type="submit" class="primary">Liberar acesso</button></form>
-  </section>
   <div class="tabs" role="tablist">
     <button type="button" role="tab" id="tb-notas" aria-selected="true" aria-controls="tabNotas" class="tab on">Notas</button>
     <button type="button" role="tab" id="tb-painel" aria-selected="false" aria-controls="tabPainel" class="tab">Painel por prefeitura</button>
@@ -395,18 +389,6 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
   </section>
 </div>
 <div class="toast" id="toast" hidden></div>
-<div class="login" id="login" hidden>
-  <form class="lbox" id="loginForm" autocomplete="on">
-    <h2 id="lgTitle">Entrar no Leitor de Retenções</h2>
-    <p class="lead" id="lgLead">As notas ficam numa base compartilhada com a equipe e atualizam em tempo real. Entre com seu e-mail e senha.</p>
-    <label class="ef" id="lgEmailBox"><span>E-mail</span><input id="lgEmail" type="email" autocomplete="username" required></label>
-    <label class="ef"><span id="lgPassLbl">Senha</span><input id="lgPass" type="password" autocomplete="current-password" minlength="6" required></label>
-    <p class="lerr" id="lgErr" hidden></p><p class="lok" id="lgOk" hidden></p>
-    <div class="eact"><button type="submit" class="primary" id="lgSubmit">Entrar</button><button type="button" id="lgToggle">Criar conta</button></div>
-    <button type="button" class="linkbtn" id="lgReset">Esqueci minha senha</button>
-    <button type="button" class="linkbtn" id="lgOffline">Usar sem login (notas só neste navegador)</button>
-  </form>
-</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
@@ -989,19 +971,11 @@ const estavel = v => v && typeof v==='object' ? (Array.isArray(v) ? '['+v.map(es
 const sb = {
   cli: null, email: '', admin: false, synced: new Map(), canal: null, avisoT: null,
   pronto(){ return !!this.cli; },
-  recuperar: /type=recovery/.test(location.hash),
   criar(){
-    if(!this.cli && window.supabase?.createClient){
-      this.cli = window.supabase.createClient(SB_URL, SB_KEY, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
-      this.cli.auth.onAuthStateChange(ev => { if(ev==='PASSWORD_RECOVERY') this.recuperar = true; });
-    }
+    if(!this.cli && window.supabase?.createClient) this.cli = window.supabase.createClient(SB_URL, SB_KEY, {auth:{persistSession:false, autoRefreshToken:false, detectSessionInUrl:false}});
     return this.cli;
   },
   async sessao(){ const {data} = await this.cli.auth.getSession(); return data.session; },
-  async acesso(){
-    const {data, error} = await this.cli.from('equipe').select('email,admin').eq('email', this.email).maybeSingle();
-    if(error) throw error; this.admin = !!data?.admin; return !!data;
-  },
   async carregar(){
     const out = []; this.synced.clear();
     for(let from=0;;from+=500){
@@ -1019,32 +993,31 @@ const sb = {
     const del = [...this.synced.keys()].filter(u => !cur.has(u));
     for(let i=0;i<up.length;i+=25){
       const lote = up.slice(i,i+25);
-      const {error} = await this.cli.from('notas').upsert(lote.map(x=>x.row));
-      if(error) throw error;
+      const antes = lote.map(x => [x.row.id, this.synced.get(x.row.id)]);
       for(const x of lote) this.synced.set(x.row.id, x.s);
+      const {error} = await this.cli.from('notas').upsert(lote.map(x=>x.row));
+      if(error){ for(const [id,s] of antes) s===undefined ? this.synced.delete(id) : this.synced.set(id, s); throw error; }
     }
     for(let i=0;i<del.length;i+=100){
       const lote = del.slice(i,i+100);
-      const {error} = await this.cli.from('notas').delete().in('id', lote);
-      if(error) throw error;
+      const antes = lote.map(u => [u, this.synced.get(u)]);
       for(const u of lote) this.synced.delete(u);
+      const {error} = await this.cli.from('notas').delete().in('id', lote);
+      if(error){ for(const [u,s] of antes) this.synced.set(u, s); throw error; }
     }
   },
   ouvir(){
     if(this.canal) return;
     this.canal = this.cli.channel('notas-equipe')
       .on('postgres_changes', {event:'*', schema:'public', table:'notas'}, p => this.mudou(p))
-      .on('postgres_changes', {event:'*', schema:'public', table:'equipe'}, () => { if(!$('eqPanel').hidden) eqRender(); })
-      .subscribe(st => { $('liveDot').classList.toggle('on', st==='SUBSCRIBED'); $('liveDot').title = st==='SUBSCRIBED' ? 'Conectado: atualizações em tempo real' : 'Reconectando…'; });
+      .subscribe(st => { $('liveDot').classList.toggle('on', st==='SUBSCRIBED'); $('liveTxt').textContent = st==='SUBSCRIBED' ? 'Tempo real ligado' : 'Reconectando ao tempo real…'; });
   },
   mudou(p){
-    let quem = '';
     if(p.eventType==='DELETE'){
       const uid = p.old?.id; if(!uid) return;
       this.synced.delete(uid);
       const antes = notes.length; notes = notes.filter(n => n.uid!==uid);
       if(notes.length===antes) return;
-      quem = p.old?.atualizado_por || '';
     } else {
       const r = p.new; const o = {...r.dados, uid:r.id}; const s = estavel(o);
       if(this.synced.get(r.id)===s) return;   // é a nossa própria gravação voltando
@@ -1052,97 +1025,22 @@ const sb = {
       const i = notes.findIndex(n => n.uid===r.id);
       if(i>=0){ const velha = notes[i]; notes[i] = Object.assign(o, {id:velha.id, fileObj:velha.fileObj}); }
       else { o.id = ++noteSeq; o.checks ||= []; o.ret ||= {}; notes.push(o); }
-      quem = r.atualizado_por || '';
     }
     refreshMonths(); render();
-    if(quem && quem!==this.email){ clearTimeout(this.avisoT); this.avisoT = setTimeout(() => toast(`Notas atualizadas por ${quem}.`), 300); }
+    clearTimeout(this.avisoT); this.avisoT = setTimeout(() => toast('Notas atualizadas por outra pessoa.'), 300);
   }
 };
 
-/* tela de entrada */
-function pedirLogin(inicial){
-  return new Promise(resolve => {
-    let modo = inicial || 'entrar';
-    const L = $('login'), err = $('lgErr'), ok = $('lgOk');
-    const msg = (el, t) => { err.hidden = ok.hidden = true; if(t){ el.textContent = t; el.hidden = false; } };
-    const pinta = () => {
-      $('lgTitle').textContent = modo==='criar' ? 'Criar conta' : modo==='nova' ? 'Nova senha' : 'Entrar no Leitor de Retenções';
-      $('lgSubmit').textContent = modo==='criar' ? 'Criar conta' : modo==='nova' ? 'Salvar nova senha' : 'Entrar';
-      $('lgToggle').textContent = modo==='entrar' ? 'Criar conta' : 'Já tenho conta';
-      $('lgToggle').hidden = modo==='nova'; $('lgReset').hidden = modo!=='entrar'; $('lgEmailBox').hidden = modo==='nova'; $('lgEmail').required = modo!=='nova';
-      $('lgPassLbl').textContent = modo==='entrar' ? 'Senha' : 'Senha (mínimo 6 caracteres)';
-      $('lgPass').autocomplete = modo==='entrar' ? 'current-password' : 'new-password';
-    };
-    const traduz = e => { const m = String(e?.message||e||''); return /Invalid login/i.test(m) ? 'E-mail ou senha incorretos.' : /not confirmed/i.test(m) ? 'Confirme seu e-mail pelo link que enviamos antes de entrar.' : /already registered/i.test(m) ? 'Esse e-mail já tem conta. Use Entrar.' : /rate limit|security purposes/i.test(m) ? 'Muitas tentativas seguidas. Espere alguns minutos.' : /Password should/i.test(m) ? 'A senha precisa ter pelo menos 6 caracteres.' : (m || 'Não foi possível agora. Tente de novo.'); };
-    const volta = location.origin + location.pathname;
-    $('lgToggle').onclick = () => { modo = modo==='entrar' ? 'criar' : 'entrar'; msg(); pinta(); };
-    $('lgReset').onclick = async () => {
-      const email = $('lgEmail').value.trim().toLowerCase(); if(!email){ msg(err, 'Digite seu e-mail acima e clique de novo.'); return; }
-      const {error} = await sb.cli.auth.resetPasswordForEmail(email, {redirectTo: volta});
-      error ? msg(err, traduz(error)) : msg(ok, 'Enviamos um link para criar uma nova senha. Confira seu e-mail.');
-    };
-    $('lgOffline').onclick = () => { L.hidden = true; resolve(null); };
-    $('loginForm').onsubmit = async e => {
-      e.preventDefault(); msg(); $('lgSubmit').disabled = true;
-      const email = $('lgEmail').value.trim().toLowerCase(), password = $('lgPass').value;
-      try{
-        if(modo==='criar'){
-          const {data, error} = await sb.cli.auth.signUp({email, password, options:{emailRedirectTo: volta}});
-          if(error) throw error;
-          if(!data.session){ modo = 'entrar'; pinta(); msg(ok, 'Conta criada. Abra o e-mail de confirmação que enviamos e depois entre aqui.'); return; }
-          L.hidden = true; resolve(data.session); return;
-        }
-        if(modo==='nova'){
-          const {error} = await sb.cli.auth.updateUser({password}); if(error) throw error;
-          L.hidden = true; resolve(await sb.sessao()); return;
-        }
-        const {data, error} = await sb.cli.auth.signInWithPassword({email, password}); if(error) throw error;
-        L.hidden = true; resolve(data.session);
-      }catch(x){ msg(err, traduz(x)); }
-      finally{ $('lgSubmit').disabled = false; }
-    };
-    pinta(); L.hidden = false; setTimeout(() => $('lgEmail').focus(), 50);
-  });
-}
-
-/* painel da equipe (só para quem pode liberar acesso) */
-async function eqRender(){
-  const {data, error} = await sb.cli.from('equipe').select('email,admin').order('email');
-  if(error){ toast('Não foi possível carregar a equipe.'); return; }
-  $('eqList').innerHTML = data.map(r => `<li><span>${esc(r.email)}${r.admin?' · libera outros':''}${r.email===sb.email?' (você)':''}</span>${r.email!==sb.email?`<button type="button" class="del" data-eqdel="${esc(r.email)}" title="Tirar acesso" aria-label="Tirar acesso de ${esc(r.email)}">×</button>`:''}</li>`).join('');
-}
-$('eqBtn').addEventListener('click', () => { const p = $('eqPanel'); p.hidden = !p.hidden; if(!p.hidden) eqRender(); });
-$('eqForm').addEventListener('submit', async e => {
-  e.preventDefault(); const email = $('eqEmail').value.trim().toLowerCase(); if(!email) return;
-  const {error} = await sb.cli.from('equipe').upsert({email, admin: $('eqAdmin').checked});
-  if(error){ toast('Não foi possível liberar esse e-mail.'); return; }
-  $('eqEmail').value = ''; $('eqAdmin').checked = false; eqRender(); toast(`Acesso liberado para ${email}.`);
-});
-$('eqList').addEventListener('click', async e => {
-  const b = e.target.closest('[data-eqdel]'); if(!b) return;
-  if(!b.classList.contains('armed')){ b.classList.add('armed'); b.textContent = 'Confirmar'; b.style.width = 'auto'; b.style.padding = '0 8px'; setTimeout(() => { if(b.isConnected){ b.classList.remove('armed'); b.textContent = '×'; b.style.width = ''; b.style.padding = ''; } }, 4000); return; }
-  const {error} = await sb.cli.from('equipe').delete().eq('email', b.dataset.eqdel);
-  if(error){ toast('Não foi possível tirar o acesso.'); return; }
-  eqRender(); toast(`Acesso de ${b.dataset.eqdel} removido.`);
-});
-$('logoutBtn').addEventListener('click', async () => { await sb.cli.auth.signOut(); location.reload(); });
 
 const store = {
   kind: 'none', db: null, uid: null, dbIds: new Set(),
   async init(){
     if(sb.criar()){
       try{
-        let s = await sb.sessao();
-        if(s && sb.recuperar){ history.replaceState(null, '', location.pathname); s = await pedirLogin('nova'); }
-        if(!s) s = await pedirLogin();
-        if(s){
-          sb.email = String(s.user?.email||'').toLowerCase();
-          $('userBar').hidden = false; $('userEmail').textContent = sb.email;
-          if(!(await sb.acesso())){ setSave('bad', `O e-mail ${sb.email} ainda não foi liberado. Peça a quem administra o leitor para liberar em "Equipe".`); this.kind = 'bloqueado'; return; }
-          $('eqBtn').hidden = !sb.admin;
-          this.kind = 'sb'; return;
-        }
-      }catch(e){ console.warn(e); }
+        const {error} = await sb.cli.from('notas').select('id', {head:true, count:'exact'});
+        if(error) throw error;
+        $('userBar').hidden = false; this.kind = 'sb'; return;
+      }catch(e){ console.warn('base compartilhada indisponível', e); }
     }
     try{
       const [db, user] = window.claude?.use ? await Promise.all([window.claude.use('db'), window.claude.use('user')]) : [null, null];
@@ -1192,7 +1090,7 @@ function setSave(cls, txt){ const el = $('saveState'); el.className = 'savestate
 const SAVE_OK = () => store.kind==='sb' ? 'Notas salvas na base da equipe' : store.kind==='db' ? 'Notas salvas na sua conta do Claude' : 'Notas salvas neste navegador';
 let saveTimer = null, saving = Promise.resolve();
 function persist(){
-  if(store.kind==='none' || store.kind==='bloqueado') return;
+  if(store.kind==='none') return;
   clearTimeout(saveTimer); setSave('', 'Salvando…');
   saveTimer = setTimeout(() => { saving = saving.then(() => store.save(notes)).then(
     () => setSave('ok', SAVE_OK()),
@@ -1953,7 +1851,6 @@ refreshMonths(); render();
 if(abaSalva!=='notas') showTab(abaSalva);
 (async () => {
   await store.init();
-  if(store.kind==='bloqueado') return;
   if(store.kind==='none'){ setSave('bad', 'Este navegador não guarda as notas: use Exportar backup ao terminar'); return; }
   try{
     const saved = await store.load();
