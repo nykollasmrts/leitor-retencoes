@@ -102,6 +102,11 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .pill.ret{background:var(--ret-soft);color:var(--ret)}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
 .pill.chk{background:var(--warn-soft);color:var(--warn)}
+.busca{display:flex;align-items:center;gap:8px;margin:0 18px 12px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted)}
+.busca:focus-within{border-color:var(--accent);outline:2px solid var(--accent-soft)}
+.busca input{flex:1;min-width:0;border:none;background:transparent;font:500 14px var(--f-body);color:var(--ink);padding:9px 0;outline:none}
+.busca span{font-size:12.5px;white-space:nowrap}
+mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
 .pill.infra{background:#e3ecf7;color:#1f4e79}
 .pill.rec{background:#e8f3e3;color:#2f6b2a}
 .seg button[data-v="infra"] .dot{background:#1f4e79} .seg button[data-v="rec"] .dot{background:#2f6b2a}
@@ -312,6 +317,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
         <button type="button" id="xlsx" class="primary">Gerar planilha Excel</button>
       </div>
     </div>
+    <div class="busca"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="busca" placeholder="Pesquisar nota: número, prestador, tomador, CNPJ, prefeitura ou valor" autocomplete="off" aria-label="Pesquisar nota"><span id="buscaInfo"></span></div>
     <div class="seg" role="radiogroup" aria-label="Mostrar notas" id="seg"></div>
     <select id="filter" hidden aria-hidden="true" tabindex="-1">
       <option value="all">Todas</option><option value="ret">Com retenção</option><option value="none">Sem retenção</option><option value="chk">Para conferir</option><option value="dup">Duplicadas</option><option value="infra">INFRA</option><option value="rec">REC</option>
@@ -1443,8 +1449,27 @@ function status(n){ if(n.checks.length) return 'chk'; return hasRet(n)?'ret':'no
 function render(){
   try{ renderTable(); } finally { try{ renderPainel(); } finally { renderRelacao(); } }
 }
+/* pesquisa: número, prestador, tomador, CNPJ, prefeitura, valor, descrição — em todos os meses */
+const semAcento = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function casaBusca(n, q){
+  const termos = semAcento(q).split(/\s+/).filter(Boolean); if(!termos.length) return true;
+  // só números (ou CNPJ com pontos): procura pelo número da nota ou pelo CNPJ, não em qualquer texto
+  const limpo = q.trim().replace(/^R\$\s*/i,'').replace(/[.\/,-]/g,'');
+  if(/^\d+$/.test(limpo)){
+    const nr = String(n.num||'').replace(/\D/g,'').replace(/^0+/,'');
+    if(nr && nr === limpo.replace(/^0+/,'')) return true;
+    if(limpo.length < 3) return false;
+    const valores = [n.valor, n.liq, ...TAXES.map(([k])=>n.ret[k])].filter(Boolean).map(v => Math.round(v*100).toString());
+    return (limpo.length >= 4 && (String(n.prestDoc||'').replace(/\D/g,'').includes(limpo) || String(n.tomDoc||'').replace(/\D/g,'').includes(limpo))) || valores.some(v => v.startsWith(limpo));
+  }
+  const campos = semAcento([n.num, n.prest, n.tom, fmtDoc(n.prestDoc), fmtDoc(n.tomDoc), n.mun, n.desc, n.file, fmtDate(n.date), TIPO_NOME[tipoDe(n)],
+    brl(n.valor), ...TAXES.map(([k])=>n.ret[k] ? brl(n.ret[k]) : '')].join(' | '));
+  return termos.every(t => campos.includes(t));
+}
 function renderTable(){
-  const notes = monthNotes();
+  const q = ($('busca')?.value || '').trim();
+  const notes = q ? allNotes().filter(n => casaBusca(n, q)) : monthNotes();
+  const bi = $('buscaInfo'); if(bi) bi.textContent = q ? `${notes.length} encontrada${notes.length===1?'':'s'} em todos os meses` : '';
   const f = $('filter').value;
   const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)) || (f==='infra'||f==='rec')&&tipoDe(n)===f);
   computeDups();
@@ -1452,7 +1477,7 @@ function renderTable(){
   const comRet = notes.filter(hasRet).length;
   const nChk = new Set(notes.filter(n=>n.checks.length && n.fileObj).map(n=>n.fileObj)).size;
   $('dlCheck').hidden = !nChk; $('dlCheck').textContent = nChk>1 ? `Baixar ${nChk} notas para conferir` : 'Baixar nota para conferir';
-  $('count').textContent = curMonth==='all' ? 'Notas de todos os meses' : 'Notas de '+monthLabel(curMonth).toLowerCase();
+  $('count').textContent = q ? 'Resultado da pesquisa' : curMonth==='all' ? 'Notas de todos os meses' : 'Notas de '+monthLabel(curMonth).toLowerCase();
   const somaRet = notes.reduce((t,n)=>t+TAXES.reduce((u,[k])=>u+(n.ret[k]||0),0),0);
   $('countSub').textContent = notes.length ? `${brl(somaRet)} retidos em ${comRet} de ${notes.length} nota${notes.length>1?'s':''}` : 'Nenhuma nota neste mês ainda';
   const cnt = {all:notes.length, ret:comRet, none:notes.length-comRet, chk:notes.filter(n=>n.checks.length).length, dup:notes.filter(n=>dupIds.has(n.id)).length, infra:notes.filter(n=>tipoDe(n)==='infra').length, rec:notes.filter(n=>tipoDe(n)==='rec').length};
@@ -1468,7 +1493,7 @@ function renderTable(){
   }).join('');
 
   if(!shown.length){
-    $('rows').innerHTML = `<tr><td colspan="12" class="empty">${notes.length?'Nenhuma nota neste filtro.':'Envie XMLs ou PDFs para ver as retenções.'}</td></tr>`;
+    $('rows').innerHTML = `<tr><td colspan="12" class="empty">${q && !notes.length ? `Nenhuma nota encontrada para “${esc(q)}”. Tente o número, parte do nome ou o CNPJ.` : notes.length?'Nenhuma nota neste filtro.':'Envie XMLs ou PDFs para ver as retenções.'}</td></tr>`;
     $('foot').innerHTML=''; return;
   }
   $('rows').innerHTML = shown.map(n=>{
@@ -1856,6 +1881,9 @@ $('copy').addEventListener('click',()=>{
   });
 });
 $('filter').addEventListener('change',render);
+let buscaT = null;
+$('busca').addEventListener('input', () => { clearTimeout(buscaT); buscaT = setTimeout(render, 150); });
+$('busca').addEventListener('keydown', e => { if(e.key==='Escape'){ e.target.value=''; render(); } });
 $('seg').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if(!b) return; $('filter').value = b.dataset.v; render(); });
 $('files').addEventListener('change',e=>{ handleFiles([...e.target.files]); e.target.value=''; });
 const drop = $('drop');
@@ -2017,7 +2045,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-21';
+const BUILD = '2026-12-01-22';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
