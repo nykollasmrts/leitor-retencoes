@@ -783,9 +783,10 @@ function reanalisar(lista){
       let novo = null; try{ novo = lerDeNovo(n); }catch(e){}
       if(!n.fonte) semFonte++;
       // a leitura nova só substitui se for pelo menos tão boa quanto a atual (notas lidas pelo Claude só são completadas)
-      if(novo && (!n.ia || n.fonte?.t==='xml' || pontuar(novo) >= pontuar(n))){
-        for(const k of CAMPOS){ if(novo[k] || !n[k]) n[k] = novo[k] ?? n[k]; }
-        n.ret = {...n.ret, ...novo.ret};
+      if(novo && (!n.ia || n.fonte?.t==='xml' || pontuar(novo) >= pontuar(n) || (leituraConfiavel(novo) && !leituraConfiavel(n)))){
+        const troca = leituraConfiavel(novo) && !leituraConfiavel(n);
+        for(const k of CAMPOS){ if(novo[k] || !n[k] || troca) n[k] = novo[k] ?? n[k]; }
+        n.ret = troca ? {...novo.ret} : {...n.ret, ...novo.ret};
         n.checks = novo.checks || []; n.info = novo.info || [];
       } else { if(!n.reg && novo?.reg) n.reg = novo.reg; n.checks = (n.checks||[]).filter(c => !/^Faltou ler|^Valor líquido|^Retenções|^ISS retido|^Obra \(07\.02\)|^INSS acima/.test(c)); }
     }
@@ -1844,7 +1845,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-3';
+const BUILD = '2026-12-01-4';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
