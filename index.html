@@ -1686,7 +1686,20 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
     if(k==='iss') return (n.aliq || (n.base && n.ret.iss ? n.ret.iss/n.base*100 : 0))/100 || null;
     return n.valor && n.ret[k] ? n.ret[k]/n.valor : null;
   };
-  for(const n of list){
+  // dentro da prefeitura: REC em cima, INFRA embaixo, cada grupo com uma linha de título
+  const rotulos = new Set();
+  const ordem = [...list.filter(n=>tipoDe(n)==='rec'), ...list.filter(n=>tipoDe(n)!=='rec')];
+  let tipoAtual = null;
+  for(const n of ordem){
+    const tp = tipoDe(n)==='rec' ? 'rec' : 'infra';
+    if(tp !== tipoAtual){
+      tipoAtual = tp;
+      const lr = ws.addRow([tp==='rec' ? 'REC — RECEITA (corretagem e comissão)' : 'INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)']);
+      ws.mergeCells(lr.number,1,lr.number,COLS);
+      styleRow(lr,1,COLS,{fill: tp==='rec' ? 'C6E0B4' : 'BDD7EE', bold:true, border:B});
+      lr.getCell(1).alignment = {horizontal:'left', vertical:'middle'};
+      rotulos.add(lr.number);
+    }
     r = ws.addRow([n.tom||fmtDoc(n.tomDoc), n.prest||fmtDoc(n.prestDoc), toDate(n.date), isNaN(+n.num)||!n.num?n.num:+n.num, n.valor||0, n.base||n.valor||0,
       ...RET.map(([k])=>rate(n,k)), ...RET.map(([k])=>n.ret[k]||0), null]);
     r.getCell(COLS).value = {formula:`SUM(${L(R0)}${r.number}:${L(COLS-1)}${r.number})`, result:+RET.reduce((t,[k])=>t+(n.ret[k]||0),0).toFixed(2)};
@@ -1699,7 +1712,7 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
   RET.forEach(([k],i)=>tot.push({formula:`SUM(${L(R0+i)}${first}:${L(R0+i)}${last})`, result:sumOf(n=>n.ret[k])}));
   tot.push({formula:`SUM(${L(COLS)}${first}:${L(COLS)}${last})`, result:sumOf(n=>RET.reduce((t,[k])=>t+(n.ret[k]||0),0))});
   r = ws.addRow(tot); styleRow(r,1,COLS,{fill:C.row,bold:true,border:B});
-  for(let i=first;i<=r.number;i++){ const row=ws.getRow(i); row.getCell(3).numFmt='dd/mm/yyyy'; row.getCell(3).alignment={horizontal:'center'}; row.getCell(4).alignment={horizontal:'center'};
+  for(let i=first;i<=r.number;i++){ if(rotulos.has(i)) continue; const row=ws.getRow(i); row.getCell(3).numFmt='dd/mm/yyyy'; row.getCell(3).alignment={horizontal:'center'}; row.getCell(4).alignment={horizontal:'center'};
     [5,6].forEach(c=>row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
     for(let c=A0;c<R0;c++){ const cell=row.getCell(c); cell.numFmt='0.00%;-0.00%;"-"'; cell.alignment={horizontal:'center'}; if(cell.value==null && i<r.number) cell.value=0; }
     for(let c=R0;c<=COLS;c++) row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"'; }
@@ -1762,19 +1775,12 @@ async function makeXlsx(){
     const abaRetencoes = (nome, notas, RET) => {
     const ws = wb.addWorksheet(nome, {views:[{showGridLines:false}]});
     ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
-    const COLS = 6 + RET.length*2 + 1;
-    for(const [tp, titulo, cor] of [['infra','INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)','1F4E79'],['rec','REC — RECEITA (corretagem e comissão)','2F6B2A']]){
-    const list = notas.filter(n => tipoDe(n)===tp);
-    if(!list.length) continue;
-    const tr = ws.addRow([titulo]); ws.mergeCells(tr.number,1,tr.number,COLS); tr.height = 24;
-    for(let c=1;c<=COLS;c++){ const cell = tr.getCell(c); cell.fill = FILL(cor); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:13}; cell.alignment = {horizontal:'center', vertical:'middle'}; }
-    ws.addRow([]);
+    const list = notas;
     const groups = {};
     const names = {};
     for(const n of list){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
     for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
       blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0))), RET);
-    }
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
@@ -1990,7 +1996,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-14';
+const BUILD = '2026-12-01-15';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
