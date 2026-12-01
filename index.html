@@ -349,7 +349,7 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
     <div class="pfilters">
       <label class="fld" for="pCliente"><span>Cliente (tomador)</span><select id="pCliente"></select></label>
       <label class="fld" for="pTrib"><span>Retenção</span><select id="pTrib">
-        <option value="all">Todas as retenções</option><option value="iss">ISS</option><option value="pis">PIS</option><option value="cofins">COFINS</option><option value="csll">CSLL</option><option value="irrf">IRRF</option><option value="inss">INSS</option>
+        <option value="all">Todas as retenções</option><option value="iss">ISS</option><option value="csrf">CSRF (PIS + COFINS + CSLL)</option><option value="irrf">IRRF</option><option value="inss">INSS</option>
       </select></label>
     </div>
     <div class="kpis" id="pKpis"></div>
@@ -1554,7 +1554,7 @@ function toast(msg, undo){
 }
 
 /* ---------- painel por prefeitura ---------- */
-const TAXNAME = {iss:'ISS',pis:'PIS',cofins:'COFINS',csll:'CSLL',irrf:'IRRF',inss:'INSS'};
+const TAXNAME = {csrf:'CSRF', iss:'ISS',pis:'PIS',cofins:'COFINS',csll:'CSLL',irrf:'IRRF',inss:'INSS'};
 const PK = ['iss','pis','cofins','csll','irrf','inss'];
 const cliKey = n => String(n.tomDoc||'').replace(/\D/g,'') || norm(n.tom||'') || '—';
 let painelOn = false, abaAtual = 'notas';
@@ -1570,7 +1570,7 @@ function renderPainel(){
   sel.innerHTML = `<option value="all">Todos os clientes (${opts.length})</option>` + opts.map(([k,c])=>`<option value="${esc(k)}">${esc(c.name||fmtDoc(c.doc)||'Sem tomador')}${c.doc&&c.name?' · '+esc(fmtDoc(c.doc)):''}</option>`).join('');
   sel.value = clients[cur] || cur==='all' ? cur : 'all';
   const cli = sel.value, trib = $('pTrib').value;
-  const keys = trib==='all' ? PK : [trib];
+  const keys = trib==='all' ? PK : trib==='csrf' ? ['pis','cofins','csll'] : [trib];
   const list = notes.filter(n => (cli==='all' || cliKey(n)===cli) && keys.some(x=>(n.ret[x]||0)>0));   // só notas com retenção
   // agrupa por prefeitura
   const g = {};
@@ -2085,7 +2085,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-24';
+const BUILD = '2026-12-01-25';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
