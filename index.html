@@ -118,7 +118,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .errors ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}
 .errors summary{cursor:pointer;margin-top:2px}
 .flist{max-height:180px;overflow:auto;font-family:var(--f-mono);font-size:12px;overflow-wrap:anywhere;margin-top:4px}
-.act{width:76px;text-align:center;white-space:nowrap}
+.act{width:100px;text-align:center;white-space:nowrap}
 .editrow td{background:var(--bg);padding:14px 16px}
 .editor{display:grid;gap:12px;position:sticky;left:16px;width:min(1080px,calc(100vw - 64px))}
 .egrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
@@ -226,7 +226,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .ntable td.nota{min-width:170px;max-width:none;width:20%}
 .ntable td.party{max-width:none;width:13%}
 .ntable td.num{font-size:13px}
-.ntable td.act{width:70px;padding-inline:4px}
+.ntable td.act{width:100px;padding-inline:4px}
 @media (max-width:1280px){
   .notescard .tablebox{overflow-x:visible}
   .ntable,.ntable tbody,.ntable tfoot{display:block;width:100%}
@@ -775,8 +775,8 @@ function lerDeNovo(n){
   return null;
 }
 const CAMPOS = ['num','date','valor','liq','prestDoc','tomDoc','prest','tom','mun','aliq','base','item','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
-function reanalisar(){
-  const alvo = monthNotes(); let mud = 0, semFonte = 0;
+function reanalisar(lista){
+  const alvo = lista || monthNotes(); let mud = 0, semFonte = 0;
   for(const n of alvo){
     const antes = JSON.stringify([CAMPOS.map(k=>n[k]), n.ret, n.checks, n.info]);
     if(!n.editada){
@@ -1266,9 +1266,10 @@ async function handleFiles(list){
     const parts = Object.entries(groups).map(([why, files]) => files.length > 3
       ? `<li><b>${files.length} arquivos:</b> ${esc(why)}<details><summary>Ver nomes</summary><div class="flist">${files.map(esc).join('<br>')}</div></details></li>`
       : files.map(f=>`<li><b>${esc(f)}</b>${f?': ':''}${esc(why)}</li>`).join(''));
-    box.innerHTML = `<b>${warnLog.length>1?warnLog.length+' avisos':'Atenção'}</b><ul>${parts.join('')}</ul>` + (failed.length ? `<button type="button" class="mini" id="dlFailed">Baixar ${failed.length>1?failed.length+' arquivos não lidos':'arquivo não lido'}</button>` : '');
+    box.innerHTML = `<b>${warnLog.length>1?warnLog.length+' avisos':'Atenção'}</b><ul>${parts.join('')}</ul>` + (failed.length ? `<button type="button" class="mini" id="retryFailed">Tentar ler de novo</button> <button type="button" class="mini" id="dlFailed">Baixar ${failed.length>1?failed.length+' arquivos não lidos':'arquivo não lido'}</button>` : '');
   } else box.innerHTML = '';
   const dlf = $('dlFailed'); if(dlf) dlf.onclick = () => downloadFiles(failed, 'notas-nao-lidas');
+  const rtf = $('retryFailed'); if(rtf) rtf.onclick = () => { const fs = [...failed]; $('errors').hidden = true; handleFiles(fs); };
   render();
   if(totAdd || totSkip) toast(`${totAdd} nota${totAdd===1?'':'s'} adicionada${totAdd===1?'':'s'}${curMonth!=='all'?' em '+monthLabel(curMonth).toLowerCase():''}${totSkip?` · ${totSkip} já estava${totSkip>1?'m':''} salva${totSkip>1?'s':''} e ${totSkip>1?'foram ignoradas':'foi ignorada'}`:''}.`);
 }
@@ -1350,7 +1351,7 @@ function renderTable(){
       <td class="nota"><b>${esc(n.num||'s/ nº')}</b>${n.mun?`<small class="pref">ISS para ${esc(n.mun)}</small>`:''}<small>${esc(fmtDate(n.date))} · ${esc(n.src)}${n.page?' pág. '+n.page:''}${n.kind!=='pdf'?' '+(({nfe:'NF-e',nacional:'NFS-e nacional',abrasf:'NFS-e municipal',paulistana:'NFS-e São Paulo',dsf:'NFS-e municipal',ipm:'NFS-e municipal'}[n.kind]||'')):''}</small><div class="tags">${tags}</div>${n.checks.map(c=>`<small class="aw">${esc(c)}</small>`).join('')}${(n.info||[]).map(c=>`<small class="ai">${esc(c)}</small>`).join('')}${n.fileObj && (n.checks.length || !hasRet(n)) ? `<button type="button" class="mini" data-dl="${n.id}">Baixar arquivo</button>` : ''}</td>
       <td class="party" data-label="Prestador"><span>${esc(n.prest||'—')}</span><small>${esc(fmtDoc(n.prestDoc))}</small></td>
       <td class="party" data-label="Tomador"><span>${esc(n.tom||'—')}</span><small>${esc(fmtDoc(n.tomDoc))}</small></td>
-      <td class="num" data-label="Valor serviço">${brl(n.valor)}</td>${cells}<td class="num" data-label="Líquido">${liq?brl(liq):'—'}</td><td class="act"><button type="button" class="del" data-edit="${n.id}" title="Corrigir esta nota" aria-label="Corrigir nota ${esc(n.num||'')}">✎</button><button type="button" class="del" data-del="${n.id}" title="Excluir esta nota" aria-label="Excluir nota ${esc(n.num||'')}">×</button></td></tr>${editId===n.id?editorRow(n):''}`;
+      <td class="num" data-label="Valor serviço">${brl(n.valor)}</td>${cells}<td class="num" data-label="Líquido">${liq?brl(liq):'—'}</td><td class="act"><button type="button" class="del" data-rean="${n.id}" title="Analisar esta nota de novo" aria-label="Analisar nota ${esc(n.num||'')} de novo">↻</button><button type="button" class="del" data-edit="${n.id}" title="Corrigir esta nota" aria-label="Corrigir nota ${esc(n.num||'')}">✎</button><button type="button" class="del" data-del="${n.id}" title="Excluir esta nota" aria-label="Excluir nota ${esc(n.num||'')}">×</button></td></tr>${editId===n.id?editorRow(n):''}`;
   }).join('');
   const sum = k => shown.reduce((s,n)=>s+(n.ret[k]||0),0);
   $('foot').innerHTML = `<tr><td colspan="3" class="ftl">Total das notas exibidas</td><td class="num" data-label="Valor serviço">${brl(shown.reduce((s,n)=>s+(n.valor||0),0))}</td>${TAXES.map(([k,l])=>`<td class="num" data-label="${l}">${brl(sum(k))}</td>`).join('')}<td></td><td></td></tr>`;
@@ -1507,6 +1508,8 @@ $('rows').addEventListener('submit', e => {
   toast(`Nota ${n.num||''} corrigida${a.warn.length ? ' · ainda há '+a.warn.length+' ponto'+(a.warn.length>1?'s':'')+' para conferir' : ''}.`);
 });
 $('rows').addEventListener('click', e => {
+  const rb = e.target.closest('[data-rean]');
+  if(rb){ const n = notes.find(x => String(x.id) === rb.dataset.rean); if(n) reanalisar([n]); return; }
   const ed = e.target.closest('[data-edit]');
   if(ed){ editId = editId===+ed.dataset.edit ? null : +ed.dataset.edit; render(); const i = document.getElementById('ed-num'); if(i) i.focus(); return; }
   if(e.target.closest('[data-cancel]')){ editId = null; render(); return; }
@@ -1841,7 +1844,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-2';
+const BUILD = '2026-12-01-3';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
