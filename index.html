@@ -775,13 +775,41 @@ function lerDeNovo(n){
   return null;
 }
 const CAMPOS = ['num','date','valor','liq','prestDoc','tomDoc','prest','tom','mun','aliq','base','item','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
-function reanalisar(lista){
+/* guarda o arquivo original das notas que não têm texto para reler (imagem, PDF escaneado), para poder analisar de novo depois */
+const ARQ_MAX = 1.5 * 1024 * 1024;
+const blobToB64 = b => new Promise((res,rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+async function guardarArquivo(list, f){
+  const precisa = list.filter(n => !n.fonte && !n.arq);
+  if(!precisa.length || !f || f.size > ARQ_MAX) return;
+  try{ const b64 = await blobToB64(f); for(const n of precisa) n.arq = {nome:f.name, tipo:f.type||'', b64}; }catch(e){}
+}
+const arqParaFile = a => a && a.b64 ? new File([b64ToBytes(a.b64)], a.nome || 'nota', {type: a.tipo || ''}) : null;
+async function lerArquivo(f){
+  const kind = await sniff(f), w = () => {};
+  if(kind.type==='pdf') return readPdf(f, w, kind.bytes);
+  if(kind.type==='image') return readImage(f, w);
+  if(kind.type==='xml') return parseXmlText(kind.text, f.name);
+  return [];
+}
+async function reanalisar(lista){
   const alvo = lista || monthNotes(); let mud = 0, semFonte = 0;
+  // notas sem texto guardado: lê de novo o arquivo original (guardado na nota ou enviado nesta sessão)
+  for(const n of alvo){
+    if(n.editada || n.fonte) continue;
+    const f = n.fileObj || arqParaFile(n.arq); if(!f) continue;
+    try{
+      progress(`Lendo de novo ${f.name}…`);
+      const novas = await lerArquivo(f);
+      const novo = novas.find(o => (o.page||0) === (n.page||0)) || (novas.length===1 ? novas[0] : null);
+      if(novo){ n._relido = novo; if(novo.fonte) n.fonte = novo.fonte; }
+    }catch(e){}
+  }
+  progress('');
   for(const n of alvo){
     const antes = JSON.stringify([CAMPOS.map(k=>n[k]), n.ret, n.checks, n.info]);
     if(!n.editada){
-      let novo = null; try{ novo = lerDeNovo(n); }catch(e){}
-      if(!n.fonte) semFonte++;
+      let novo = n._relido || null; delete n._relido; if(!novo) try{ novo = lerDeNovo(n); }catch(e){}
+      if(!n.fonte && !n.arq && !n.fileObj) semFonte++;
       // a leitura nova só substitui se for pelo menos tão boa quanto a atual (notas lidas pelo Claude só são completadas)
       if(novo && (!n.ia || n.fonte?.t==='xml' || pontuar(novo) >= pontuar(n) || (leituraConfiavel(novo) && !leituraConfiavel(n)))){
         const troca = leituraConfiavel(novo) && !leituraConfiavel(n);
@@ -965,7 +993,7 @@ const monthLabel = m => m==='sem-data' ? 'Sem data' : MESES[+m.slice(5)-1].repla
 let curMonth = 'all';
 const monthNotes = () => curMonth==='all' ? allNotes() : allNotes().filter(n=>monthOf(n)===curMonth);
 const allNotes = () => notes;
-const KEEP = ['uid','fonte','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
+const KEEP = ['uid','fonte','arq','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
 const pack = n => { const o = {}; for(const k of KEEP) if(n[k]!==undefined) o[k]=n[k]; return o; };
 
 /* ---------- base compartilhada (Supabase): login, gravação nota a nota e tempo real ---------- */
@@ -1075,7 +1103,7 @@ const store = {
       for(const [m, list] of Object.entries(byMonth)){
         let part = [], size = 0, i = 0;
         const flush = () => { if(part.length){ want.set(`mes-${m}-p${i++}`, {mes:m, notas:part}); part = []; size = 0; } };
-        for(const nn of list){ let o = nn, len = JSON.stringify(o).length; if(len > 200000){ o = {...nn}; delete o.fonte; len = JSON.stringify(o).length; } if(size + len > 200000) flush(); part.push(o); size += len; }
+        for(const nn of list){ let o = nn, len = JSON.stringify(o).length; if(len > 200000){ o = {...nn}; delete o.fonte; delete o.arq; len = JSON.stringify(o).length; } if(size + len > 200000) flush(); part.push(o); size += len; }
         flush();
       }
       for(const [id, body] of want){ await this.col().doc(id).set(body); this.dbIds.add(id); }
@@ -1254,6 +1282,7 @@ async function handleFiles(list){
       warn(`${f.name}: ${/Invalid PDF|PDF header|bad XRef|corrupt/i.test(m) ? 'o PDF está corrompido ou incompleto. Baixe a nota de novo' : /password/i.test(m) ? 'o PDF tem senha' : (m || 'não deu para ler')}`);
     }
     got.forEach(n=>{ n.fileObj = f; });
+    await guardarArquivo(got, f);
     const r = addNotes(got); totAdd += r.added; totSkip += r.skipped;
     if((!got.length || warnLog.length > before) && !/\.zip$/i.test(f.name)) if(!failed.includes(f)) failed.push(f);
     render();
@@ -1845,7 +1874,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-4';
+const BUILD = '2026-12-01-5';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
