@@ -947,7 +947,15 @@ function parseDanfse(items, fileName){
   }
   // conferência com o próprio total de retenções da nota (v2)
   const totNota = M(/^TOTAL DAS RETENCOES/);
-  const lido = TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0);
+  let lido = TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0);
+  // INSS não lido pelo rótulo (comum em nota escaneada): se a diferença para o total da nota for exatamente um valor que aparece
+  // logo abaixo de "Contribuição Previdenciária", é o INSS retido
+  if(totNota && !n.ret.inss && totNota - lido > 0.05){
+    const dif = +(totNota - lido).toFixed(2);
+    const lbl = items.filter(it => /PREVIDENCI/.test(it.n));
+    const perto = items.some(it => lbl.some(L => it.y < L.y && L.y - it.y < Math.max(L.h*4, 24) && Math.abs(it.x - L.x) < 80) && Math.abs(moneyOf(it.s) - dif) <= 0.01);
+    if(perto){ n.ret.inss = dif; lido = totNota; }
+  }
   if(totNota && Math.abs(totNota - lido) > 0.05) n.checks.push(`A nota informa ${brl(totNota)} de retenções no total, mas foram lidos ${brl(lido)}. Confira no ✎`);
   return n;
 }
@@ -1918,7 +1926,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-9';
+const BUILD = '2026-12-01-10';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
