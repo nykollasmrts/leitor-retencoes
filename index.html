@@ -634,6 +634,7 @@ async function sniff(file){
   return {type:'unknown'};
 }
 
+const leituraConfiavel = n => !!n && !!n.num && !!n.date && n.valor > 0 && n.liq > 0 && Math.abs(n.valor - TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0) - n.liq) <= 0.05;
 async function readPdf(file, warn, bytes){
   if(!window.pdfjsLib) throw new Error('o leitor de PDF não carregou');
   const pdf = await pdfjsLib.getDocument({data: bytes || new Uint8Array(await file.arrayBuffer())}).promise;
@@ -646,14 +647,23 @@ async function readPdf(file, warn, bytes){
     const items = tc.items.filter(x=>x.str && x.str.trim()).map(x=>({s:x.str.trim(), n:norm(x.str), x:x.transform[4], y:x.transform[5], w:x.width||0, h:(x.height>0?x.height:Math.abs(x.transform[3]))||8}));
     const isImage = text.length < 80;
     if(!isImage && !NOTE_HINT.test(text)){ skipped++; continue; }   // ex.: comprovante de Pix
+    // PDF com texto: lê pelos campos da própria nota. Se fechar (valor − retenções = líquido), usa direto, sem depender do Claude
+    let local = null;
+    if(!isImage){ try{ local = melhorLeitura([() => parseDanfse(items, file.name), () => parsePdfSmart(items, text, file.name), () => parsePdfText(text, file.name)], text); local.page = i; local.fonte = fontePdf(text, items); }catch(e){ local = null; } }
+    if(leituraConfiavel(local)){ found.push(local); continue; }
     const sample = await getSample();
     if(sample){
       try{
         const r = await askClaude(await pageToBlob(page), isImage ? '' : text);
-        if(r && r.e_nota){ const n = fromClaude(r, file.name, i); if(!isImage){ n.fonte = fontePdf(text, items); if(!n.reg) n.reg = regTexto(text); } found.push(n); } else skipped++;
-        continue;
-      }catch(e){ if(!['not_granted','sampling_disabled','not_declared','capability_disabled','images_unavailable'].includes(e && e.code)){ warn(`${file.name}, página ${i}: ${sampleMsg(e)}`); continue; } }
+        if(r && r.e_nota){ const n = fromClaude(r, file.name, i); if(!isImage){ n.fonte = fontePdf(text, items); if(!n.reg) n.reg = regTexto(text); } found.push(n); continue; }
+        if(local){ found.push(local); continue; }
+        skipped++; continue;
+      }catch(e){
+        if(local){ found.push(local); continue; }   // Claude falhou: fica com a leitura local
+        if(!['not_granted','sampling_disabled','not_declared','capability_disabled','images_unavailable'].includes(e && e.code)){ warn(`${file.name}, página ${i}: ${sampleMsg(e)}`); continue; }
+      }
     }
+    if(local){ found.push(local); continue; }
     try{
       let T = text;
       if(isImage){ progress(`Reconhecendo o texto da página ${i} de ${file.name}… (pode levar alguns segundos)`); T = await ocr(await pageToBlob(page, 2400, 'image/png')); }
@@ -1831,7 +1841,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-1';
+const BUILD = '2026-12-01-2';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
