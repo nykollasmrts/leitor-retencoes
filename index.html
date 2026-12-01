@@ -1514,8 +1514,8 @@ const C = {title:'DA9694', aliq:'D8E4BC', ret:'FFFF00', row:'DDD9C4', head:'FFFF
 const thin = {style:'thin', color:{argb:'FF7F7F7F'}};
 function styleRow(row, from, to, opts){ for(let c=from;c<=to;c++){ const cell=row.getCell(c); if(opts.fill) cell.fill=FILL(opts.fill); if(opts.bold) cell.font={bold:true, name:'Calibri', size:11}; else cell.font={name:'Calibri', size:11}; if(opts.border) cell.border=opts.border; if(opts.align) cell.alignment={horizontal:opts.align, vertical:'middle'}; } }
 
-function blockISS(ws, mun, list){
-  const RET = [['iss','ISS'],['pis','PIS'],['cofins','COFINS'],['csll','CSLL'],['irrf','IRRF'],['inss','INSS']];
+const RET_TODAS = [['iss','ISS'],['pis','PIS'],['cofins','COFINS'],['csll','CSLL'],['irrf','IRRF'],['inss','INSS']];
+function blockISS(ws, mun, list, RET = RET_TODAS){
   const A0 = 7, R0 = A0 + RET.length, COLS = R0 + RET.length;   // alíquotas G..L, retenções M..R, total S
   const L = i => String.fromCharCode(64+i);
   const B = {top:thin,bottom:thin,left:thin,right:thin};
@@ -1523,7 +1523,7 @@ function blockISS(ws, mun, list){
   r.getCell(1).value = 'PREFEITURA DE '+(mun||'MUNICÍPIO NÃO IDENTIFICADO').toUpperCase();
   styleRow(r,1,COLS,{fill:C.title,bold:true,align:'center',border:B}); r.height=20;
   r = ws.addRow([]); r.getCell(A0).value='ALÍQUOTAS'; r.getCell(R0).value='RETENÇÃO';
-  ws.mergeCells(r.number,A0,r.number,R0-1); ws.mergeCells(r.number,R0,r.number,COLS);
+  if(R0-1 > A0) ws.mergeCells(r.number,A0,r.number,R0-1); ws.mergeCells(r.number,R0,r.number,COLS);
   styleRow(r,A0,R0-1,{fill:C.aliq,bold:true,align:'center',border:B});
   styleRow(r,R0,COLS,{fill:C.ret,bold:true,align:'center',border:B});
   r = ws.addRow(['EMPRESA (TOMADOR)','RAZÃO SOCIAL','EMISSÃO','NF','VALOR NF','BASE CÁLCULO',...RET.map(t=>t[1]),...RET.map(t=>t[1]),'TOTAL']);
@@ -1606,16 +1606,21 @@ async function makeXlsx(){
     if(!window.ExcelJS) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js');
     const wb = new ExcelJS.Workbook();
     wb.calcProperties.fullCalcOnLoad = true;
-    {
-    const ws = wb.addWorksheet('Retenções', {views:[{showGridLines:false}]});
-    ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(6).fill({width:9}),{width:12},{width:10},{width:10},{width:10},{width:10},{width:12},{width:13}];
+    // aba 1: todas as retenções (bruta) · aba 2: só as notas com ISS retido, no mesmo formato
+    const abaRetencoes = (nome, notas, RET) => {
+    const ws = wb.addWorksheet(nome, {views:[{showGridLines:false}]});
+    ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
+    const list = notas;
     const groups = {};
     const names = {};
     for(const n of list){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
     for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
-      blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0))));
+      blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0))), RET);
     }
-    }
+    };
+    abaRetencoes('Retenções bruta', list, RET_TODAS);
+    const comIss = list.filter(n => (n.ret.iss||0) > 0);
+    if(comIss.length) abaRetencoes('Retenções-ISS', comIss, [['iss','ISS']]);
     const buf = await wb.xlsx.writeBuffer();
     const d = new Date(); const fname = curMonth!=='all' && curMonth!=='sem-data' ? `retencoes-${curMonth.slice(5)}-${curMonth.slice(0,4)}.xlsx` : `retencoes-${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}.xlsx`;
     const blob = new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
