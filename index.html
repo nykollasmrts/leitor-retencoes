@@ -371,7 +371,7 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
           <button type="button" id="rXlsx" class="primary">Gerar planilha Excel</button>
         </div>
       </div>
-      <div class="tablebox"><table class="ptable rtable"><thead><tr><th>Tomador</th><th>Endereço do tomador</th><th>NF</th><th>Remetente</th><th class="dt">Emissão</th><th class="num">Valor</th></tr></thead><tbody id="rRows"></tbody><tfoot id="rFoot"></tfoot></table></div>
+      <div class="tablebox"><table class="ptable rtable"><thead><tr><th>Tomador</th><th>Endereço do tomador</th><th>NF</th><th>Remetente</th><th>Prefeitura</th><th class="dt">Emissão</th><th class="num">Valor</th><th class="num">ISS</th><th class="num">PIS</th><th class="num">COFINS</th><th class="num">CSLL</th><th class="num">IRRF</th><th class="num">INSS</th><th class="num">Total retido</th></tr></thead><tbody id="rRows"></tbody><tfoot id="rFoot"></tfoot></table></div>
     </section>
   </div>
 
@@ -1788,35 +1788,49 @@ function situacaoNota(n){
 }
 /* ---------- relação de notas (tomador, NF, remetente, emissão, valor) ---------- */
 const relacaoOrdem = list => [...list].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true}));
-const relacaoLinha = n => ({nf:n.num||'', rem:n.prest||fmtDoc(n.prestDoc)||'', em:fmtDate(n.date), val:n.valor||0, tom:n.tom||fmtDoc(n.tomDoc)||'', end:endTomador(n)});
+const REL_RET = [['iss','ISS'],['pis','PIS'],['cofins','COFINS'],['csll','CSLL'],['irrf','IRRF'],['inss','INSS']];
+const retTotal = n => REL_RET.reduce((t,[k])=>t+(n.ret[k]||0),0);
+const relacaoLinha = n => ({mun:(n.mun||'').trim(), nf:n.num||'', rem:n.prest||fmtDoc(n.prestDoc)||'', em:fmtDate(n.date), val:n.valor||0, tom:n.tom||fmtDoc(n.tomDoc)||'', end:endTomador(n)});
 const endTomador = n => [String(n.tomEnd||'').trim(), n.tomCep ? 'CEP '+String(n.tomCep).replace(/\D/g,'').replace(/(\d{5})(\d{3})/,'$1-$2') : ''].filter(Boolean).join(' – ');
 function renderRelacao(){
   if(abaAtual!=='relacao') return;
   const list = relacaoOrdem(monthNotes());
   $('rTitle').textContent = curMonth==='all' ? 'Relação de notas — todos os meses' : 'Relação de notas — '+monthLabel(curMonth).toLowerCase();
   $('rNote').textContent = list.length ? `${list.length} nota${list.length>1?'s':''}, com e sem retenção` : '';
-  if(!list.length){ $('rRows').innerHTML = '<tr><td colspan="6" class="pempty">Nenhuma nota neste mês. Envie XMLs ou PDFs na área acima.</td></tr>'; $('rFoot').innerHTML=''; return; }
+  if(!list.length){ $('rRows').innerHTML = '<tr><td colspan="14" class="pempty">Nenhuma nota neste mês. Envie XMLs ou PDFs na área acima.</td></tr>'; $('rFoot').innerHTML=''; return; }
   $('rRows').innerHTML = list.map(n=>{ const x = relacaoLinha(n);
-    return `<tr><td>${esc(x.tom||'—')}</td><td class="rend">${esc(x.end||'—')}</td><td>${esc(x.nf||'s/ nº')}</td><td>${esc(x.rem||'—')}</td><td class="dt">${esc(x.em||'—')}</td><td class="num">${brl(x.val)}</td></tr>`; }).join('');
-  $('rFoot').innerHTML = `<tr><td colspan="5" class="ftl">Total</td><td class="num">${brl(list.reduce((t,n)=>t+(n.valor||0),0))}</td></tr>`;
+    return `<tr><td>${esc(x.tom||'—')}</td><td class="rend">${esc(x.end||'—')}</td><td>${esc(x.nf||'s/ nº')}</td><td>${esc(x.rem||'—')}</td><td>${esc(x.mun||'—')}</td><td class="dt">${esc(x.em||'—')}</td><td class="num">${brl(x.val)}</td>${REL_RET.map(([k])=>`<td class="num${n.ret[k]?' retv':' dash'}">${n.ret[k]?brl(n.ret[k]):'—'}</td>`).join('')}<td class="num"><b>${retTotal(n)?brl(retTotal(n)):'—'}</b></td></tr>`; }).join('');
+  const S = f => list.reduce((t,n)=>t+(f(n)||0),0);
+  $('rFoot').innerHTML = `<tr><td colspan="6" class="ftl">Total</td><td class="num">${brl(S(n=>n.valor))}</td>${REL_RET.map(([k])=>`<td class="num">${brl(S(n=>n.ret[k]))}</td>`).join('')}<td class="num">${brl(S(retTotal))}</td></tr>`;
 }
 function sheetTodas(wb, list){
   // Modelo de conferência: NF, remetente (prestador), emissão, valor e tomador
   const ws = wb.addWorksheet('Relação de notas', {views:[{state:'frozen', ySplit:1, showGridLines:false}]});
-  const head = ['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','EMISSÃO','VALOR','TIPO'];
-  ws.columns = [{width:45},{width:55},{width:12},{width:45},{width:14},{width:16},{width:9}];
+  const head = ['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','PREFEITURA','EMISSÃO','VALOR',...REL_RET.map(t=>t[1]),'TOTAL RETIDO','TIPO'];
+  ws.columns = [{width:45},{width:55},{width:12},{width:45},{width:24},{width:14},{width:16},...REL_RET.map(()=>({width:13})),{width:15},{width:9}];
   const B = {top:thin,bottom:thin,left:thin,right:thin};
   let r = ws.addRow(head);
   for(let c=1;c<=head.length;c++){ const cell = r.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:11}; cell.alignment = {horizontal:'center', vertical:'middle'}; cell.border = B; }
   const sorted = relacaoOrdem(list);
   for(const n of sorted){
-    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), toDate(n.date), n.valor||0, TIPO_NOME[tipoDe(n)]]);
+    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), (n.mun||'').trim(), toDate(n.date), n.valor||0,
+      ...REL_RET.map(([k])=>n.ret[k]||0), null, TIPO_NOME[tipoDe(n)]]);
+    const cT = 8 + REL_RET.length;
+    r.getCell(cT).value = {formula:`SUM(${String.fromCharCode(72)}${r.number}:${String.fromCharCode(71+REL_RET.length)}${r.number})`, result:+retTotal(n).toFixed(2)};
     styleRow(r,1,head.length,{border:B});
-    r.getCell(3).alignment = {horizontal:'center'};
-    r.getCell(5).numFmt = 'dd/mm/yyyy'; r.getCell(5).alignment = {horizontal:'center'};
-    r.getCell(6).numFmt = '#,##0.00'; r.getCell(7).alignment = {horizontal:'center'};
+    r.getCell(6).numFmt = 'dd/mm/yyyy';
+    for(let c=7;c<=cT;c++) r.getCell(c).numFmt = '#,##0.00;-#,##0.00;"-"';
   }
-  if(r.number > 1) ws.autoFilter = {from:{row:1,column:1}, to:{row:r.number,column:head.length}};
+  if(sorted.length){
+    const first = 2, last = r.number, L = i => String.fromCharCode(64+i);
+    const tot = ['TOTAL','','','','','', {formula:`SUM(G${first}:G${last})`, result:+sorted.reduce((t,n)=>t+(n.valor||0),0).toFixed(2)}];
+    for(let i=0;i<=REL_RET.length;i++){ const c = 8+i; tot.push({formula:`SUM(${L(c)}${first}:${L(c)}${last})`, result:+sorted.reduce((t,n)=>t+(i<REL_RET.length ? (n.ret[REL_RET[i][0]]||0) : retTotal(n)),0).toFixed(2)}); }
+    tot.push('');
+    const tr = ws.addRow(tot); styleRow(tr,1,head.length,{fill:C.row,bold:true,border:B});
+    for(let c=7;c<=8+REL_RET.length;c++) tr.getCell(c).numFmt = '#,##0.00;-#,##0.00;"-"';
+    ws.autoFilter = {from:{row:1,column:1}, to:{row:last,column:head.length}};
+    return;
+  }
 }
 /* deixa todas as células das planilhas centralizadas (na horizontal e na vertical) */
 function centralizar(wb){
@@ -1900,7 +1914,7 @@ $('rCopy').addEventListener('click', () => {
   const list = relacaoOrdem(monthNotes());
   if(!list.length){ toast('Nenhuma nota para copiar.'); return; }
   const nb = v => (v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const text = [['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','EMISSÃO','VALOR'].join('\t'), ...list.map(n=>{ const x = relacaoLinha(n); return [x.tom,x.end,x.nf,x.rem,x.em,nb(x.val)].map(v=>String(v).replace(/\t|\n/g,' ')).join('\t'); })].join('\n');
+  const text = [['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','PREFEITURA','EMISSÃO','VALOR',...REL_RET.map(t=>t[1]),'TOTAL RETIDO'].join('\t'), ...list.map(n=>{ const x = relacaoLinha(n); return [x.tom,x.end,x.nf,x.rem,x.mun,x.em,nb(x.val),...REL_RET.map(([k])=>nb(n.ret[k])),nb(retTotal(n))].map(v=>String(v).replace(/\t|\n/g,' ')).join('\t'); })].join('\n');
   navigator.clipboard.writeText(text).then(()=>toast('Tabela copiada. Cole no Excel.')).catch(()=>{
     const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select();
     try{ document.execCommand('copy'); toast('Tabela copiada. Cole no Excel.'); }catch(e){ toast('Não foi possível copiar.'); } ta.remove(); });
@@ -2085,7 +2099,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-25';
+const BUILD = '2026-12-01-26';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
