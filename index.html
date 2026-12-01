@@ -1686,35 +1686,44 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
     if(k==='iss') return (n.aliq || (n.base && n.ret.iss ? n.ret.iss/n.base*100 : 0))/100 || null;
     return n.valor && n.ret[k] ? n.ret[k]/n.valor : null;
   };
-  // dentro da prefeitura: REC em cima, INFRA embaixo, cada grupo com uma linha de título
-  const rotulos = new Set();
-  const ordem = [...list.filter(n=>tipoDe(n)==='rec'), ...list.filter(n=>tipoDe(n)!=='rec')];
-  let tipoAtual = null;
-  for(const n of ordem){
-    const tp = tipoDe(n)==='rec' ? 'rec' : 'infra';
-    if(tp !== tipoAtual){
-      tipoAtual = tp;
-      const lr = ws.addRow([tp==='rec' ? 'REC — RECEITA (corretagem e comissão)' : 'INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)']);
-      ws.mergeCells(lr.number,1,lr.number,COLS);
-      styleRow(lr,1,COLS,{fill: tp==='rec' ? 'C6E0B4' : 'BDD7EE', bold:true, border:B});
-      lr.getCell(1).alignment = {horizontal:'left', vertical:'middle'};
-      rotulos.add(lr.number);
+  // dentro da prefeitura: REC em cima, INFRA embaixo; cada grupo com linha de título e total próprio; no fim, o total da prefeitura (REC + INFRA)
+  const rotulos = new Set(), subtot = new Set(), subRows = [];
+  const sumOf = (ls, f) => +ls.reduce((t,n)=>t+(f(n)||0),0).toFixed(2);
+  const totRet = n => RET.reduce((t,[k])=>t+(n.ret[k]||0),0);
+  const grupos = [['rec','REC — RECEITA (corretagem e comissão)','C6E0B4'], ['infra','INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)','BDD7EE']]
+    .map(([tp,titulo,cor]) => [tp, titulo, cor, list.filter(n => (tipoDe(n)==='rec'?'rec':'infra')===tp)]).filter(g => g[3].length);
+  for(const [tp, titulo, cor, ls] of grupos){
+    const lr = ws.addRow([titulo]);
+    ws.mergeCells(lr.number,1,lr.number,COLS);
+    styleRow(lr,1,COLS,{fill:cor, bold:true, border:B});
+    lr.getCell(1).alignment = {horizontal:'left', vertical:'middle'};
+    rotulos.add(lr.number);
+    const g0 = lr.number + 1;
+    for(const n of ls){
+      r = ws.addRow([n.tom||fmtDoc(n.tomDoc), n.prest||fmtDoc(n.prestDoc), toDate(n.date), isNaN(+n.num)||!n.num?n.num:+n.num, n.valor||0, n.base||n.valor||0,
+        ...RET.map(([k])=>rate(n,k)), ...RET.map(([k])=>n.ret[k]||0), null]);
+      r.getCell(COLS).value = {formula:`SUM(${L(R0)}${r.number}:${L(COLS-1)}${r.number})`, result:+totRet(n).toFixed(2)};
+      styleRow(r,1,COLS,{fill:C.row,border:{left:thin,right:thin}});
     }
-    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), n.prest||fmtDoc(n.prestDoc), toDate(n.date), isNaN(+n.num)||!n.num?n.num:+n.num, n.valor||0, n.base||n.valor||0,
-      ...RET.map(([k])=>rate(n,k)), ...RET.map(([k])=>n.ret[k]||0), null]);
-    r.getCell(COLS).value = {formula:`SUM(${L(R0)}${r.number}:${L(COLS-1)}${r.number})`, result:+RET.reduce((t,[k])=>t+(n.ret[k]||0),0).toFixed(2)};
-    styleRow(r,1,COLS,{fill:C.row,border:{left:thin,right:thin}});
+    const g1 = r.number;
+    const st = ['TOTAL '+(tp==='rec'?'REC':'INFRA'),'','','',{formula:`SUM(E${g0}:E${g1})`, result:sumOf(ls,n=>n.valor)},{formula:`SUM(F${g0}:F${g1})`, result:sumOf(ls,n=>n.base||n.valor)}];
+    RET.forEach(()=>st.push(''));
+    RET.forEach(([k],i)=>st.push({formula:`SUM(${L(R0+i)}${g0}:${L(R0+i)}${g1})`, result:sumOf(ls,n=>n.ret[k])}));
+    st.push({formula:`SUM(${L(COLS)}${g0}:${L(COLS)}${g1})`, result:sumOf(ls,totRet)});
+    r = ws.addRow(st); styleRow(r,1,COLS,{fill:cor,bold:true,border:B});
+    subtot.add(r.number); subRows.push(r.number);
   }
-  const last = r.number;
-  const sumOf = f => +list.reduce((t,n)=>t+(f(n)||0),0).toFixed(2);
-  const tot = ['TOTAL','','','',{formula:`SUM(E${first}:E${last})`, result:sumOf(n=>n.valor)},{formula:`SUM(F${first}:F${last})`, result:sumOf(n=>n.base||n.valor)}];
+  // total da prefeitura = soma dos totais de REC e INFRA
+  const soma = c => subRows.map(x => L(c)+x).join('+');
+  const tot = ['TOTAL DA PREFEITURA (REC + INFRA)','','','',{formula:soma(5), result:sumOf(list,n=>n.valor)},{formula:soma(6), result:sumOf(list,n=>n.base||n.valor)}];
   RET.forEach(()=>tot.push(''));
-  RET.forEach(([k],i)=>tot.push({formula:`SUM(${L(R0+i)}${first}:${L(R0+i)}${last})`, result:sumOf(n=>n.ret[k])}));
-  tot.push({formula:`SUM(${L(COLS)}${first}:${L(COLS)}${last})`, result:sumOf(n=>RET.reduce((t,[k])=>t+(n.ret[k]||0),0))});
+  RET.forEach(([k],i)=>tot.push({formula:soma(R0+i), result:sumOf(list,n=>n.ret[k])}));
+  tot.push({formula:soma(COLS), result:sumOf(list,totRet)});
   r = ws.addRow(tot); styleRow(r,1,COLS,{fill:C.row,bold:true,border:B});
-  for(let i=first;i<=r.number;i++){ if(rotulos.has(i)) continue; const row=ws.getRow(i); row.getCell(3).numFmt='dd/mm/yyyy'; row.getCell(3).alignment={horizontal:'center'}; row.getCell(4).alignment={horizontal:'center'};
+  for(let i=first;i<=r.number;i++){ if(rotulos.has(i)) continue; const row=ws.getRow(i); const total = subtot.has(i) || i===r.number;
+    row.getCell(3).numFmt='dd/mm/yyyy'; row.getCell(3).alignment={horizontal:'center'}; row.getCell(4).alignment={horizontal:'center'};
     [5,6].forEach(c=>row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
-    for(let c=A0;c<R0;c++){ const cell=row.getCell(c); cell.numFmt='0.00%;-0.00%;"-"'; cell.alignment={horizontal:'center'}; if(cell.value==null && i<r.number) cell.value=0; }
+    for(let c=A0;c<R0;c++){ const cell=row.getCell(c); cell.numFmt='0.00%;-0.00%;"-"'; cell.alignment={horizontal:'center'}; if(cell.value==null && !total) cell.value=0; }
     for(let c=R0;c<=COLS;c++) row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"'; }
   ws.addRow([]); ws.addRow([]);
 }
@@ -1996,7 +2005,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-15';
+const BUILD = '2026-12-01-16';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
