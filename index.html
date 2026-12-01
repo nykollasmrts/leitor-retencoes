@@ -1249,7 +1249,7 @@ function addNotes(list, origem){
     const k = dupKey(n);
     if(have.has(k) && !n._sameBatchDup){
       const ex = notes.find(o => !novas.has(o) && dupKey(o) === k);
-      if(ex && !ex.editada){
+      if(ex){
         const a = analisar(n); n.checks = [...new Set([...(n.checks||[]), ...a.warn])]; n.info = [...new Set([...(n.info||[]), ...a.info])]; n.analisada = true;
         const manter = {id:ex.id, uid:ex.uid, addedAt:ex.addedAt};
         for(const key of Object.keys(ex)) delete ex[key];
@@ -1887,7 +1887,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-7';
+const BUILD = '2026-12-01-8';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
