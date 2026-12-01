@@ -1830,6 +1830,25 @@ $('rnBaixar').addEventListener('click', async () => {
   const d = new Date(); await downloadFiles(files, `notas-renomeadas-${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}`);
 });
 
+/* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
+const BUILD = '2026-12-01-1';
+async function checarVersao(){
+  if(!location.protocol.startsWith('http')) return;
+  try{
+    const t = await (await fetch(location.pathname + '?v=' + Date.now(), {cache:'reload'})).text();
+    const m = t.match(/const BUILD = '([^']+)'/);
+    if(m && m[1] !== BUILD){
+      const k = 'leitor-reload-' + m[1];
+      if(sessionStorage.getItem(k)) return;   // evita recarregar em loop
+      sessionStorage.setItem(k, '1');
+      await fetch(location.pathname, {cache:'reload'}).catch(()=>{});
+      location.reload();
+    }
+  }catch(e){}
+}
+checarVersao();
+document.addEventListener('visibilitychange', () => { if(!document.hidden) checarVersao(); });
+
 /* ---------- aplicativo instalável (só na versão publicada como app) ---------- */
 if('serviceWorker' in navigator && location.protocol.startsWith('http') && document.querySelector('link[rel="manifest"]')){
   navigator.serviceWorker.register('./sw.js').then(reg => {
