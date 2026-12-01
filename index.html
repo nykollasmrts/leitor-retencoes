@@ -102,6 +102,17 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .pill.ret{background:var(--ret-soft);color:var(--ret)}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
 .pill.chk{background:var(--warn-soft);color:var(--warn)}
+.dlg{border:1px solid var(--line);border-radius:12px;padding:20px;width:min(460px,calc(100vw - 32px));background:var(--surface);color:var(--ink);display:none}
+.dlg[open]{display:grid;gap:12px}
+.dlg::backdrop{background:rgba(0,0,0,.35)}
+.dlg h2{font-family:var(--f-display);font-size:19px;margin:0}
+.dlg .nsub{margin:-6px 0 0}
+.preflista{display:grid;gap:4px;max-height:50vh;overflow:auto;border-top:1px solid var(--line);padding-top:8px}
+.prefi{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:7px 8px;border-radius:8px;cursor:pointer}
+.prefi:hover{background:var(--accent-soft)}
+.prefi input{width:16px;height:16px;accent-color:var(--accent)}
+.prefi small{color:var(--muted);font-size:12.5px;white-space:nowrap}
+.prefi.todas{font-weight:600}
 .busca{display:flex;align-items:center;gap:8px;margin:0 18px 12px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted)}
 .busca:focus-within{border-color:var(--accent);outline:2px solid var(--accent-soft)}
 .busca input{flex:1;min-width:0;border:none;background:transparent;font:500 14px var(--f-body);color:var(--ink);padding:9px 0;outline:none}
@@ -391,6 +402,13 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
   </div>
 
 </div>
+<dialog id="dlgPref" class="dlg" aria-labelledby="prefTit">
+  <h2 id="prefTit">Gerar planilha de retenções</h2>
+  <p class="nsub">Escolha as prefeituras que entram no relatório.</p>
+  <label class="prefi todas"><input type="checkbox" id="prefTodas" checked><span>Todas as prefeituras</span></label>
+  <div id="prefLista" class="preflista"></div>
+  <div class="eact"><button type="button" class="primary" id="prefGerar">Gerar planilha</button><button type="button" id="prefCancelar">Cancelar</button></div>
+</dialog>
 <div class="toast" id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -1805,10 +1823,23 @@ function centralizar(wb){
   wb.eachSheet(ws => ws.eachRow({includeEmpty:true}, row => row.eachCell({includeEmpty:true}, cell => { cell.alignment = {...(cell.alignment||{}), horizontal:'center', vertical:'middle'}; })));
 }
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2,'0')+'h'+String(d.getMinutes()).padStart(2,'0'); };
-async function makeXlsx(){
+/* escolha das prefeituras antes de gerar a planilha */
+const munChave = n => norm((n.mun||'').trim() || 'Município não identificado');
+function abrirEscolhaPrefeituras(){
+  const list = monthNotes().filter(hasRet);
+  if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
+  const g = {};
+  for(const n of list){ const k = munChave(n); const nm = (n.mun||'').trim() || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TAXES.reduce((t,[x])=>t+(n.ret[x]||0),0); }
+  const itens = Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
+  const dlg = $('dlgPref');
+  $('prefLista').innerHTML = itens.map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}" checked><span>${esc(o.nome)}</span><small>${o.notas} nota${o.notas>1?'s':''} · ${brl(o.ret)}</small></label>`).join('');
+  $('prefTodas').checked = true;
+  dlg.showModal();
+}
+async function makeXlsx(escolhidas){
   const notes = monthNotes();
   const btn = $('xlsx');
-  const list = notes.filter(hasRet);
+  const list = notes.filter(hasRet).filter(n => !escolhidas || escolhidas.has(munChave(n)));
   if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
   btn.disabled = true; btn.textContent = 'Gerando…';
   try{
@@ -1832,13 +1863,22 @@ async function makeXlsx(){
     if(comIss.length) abaRetencoes('Retenções-ISS', comIss, [['iss','ISS']]);
     centralizar(wb);
     const buf = await wb.xlsx.writeBuffer();
-    const d = new Date(); const fname = curMonth!=='all' && curMonth!=='sem-data' ? `retencoes-${curMonth.slice(5)}-${curMonth.slice(0,4)}-${hhmm()}.xlsx` : `retencoes-${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}-${hhmm()}.xlsx`;
+    const umaPref = escolhidas && escolhidas.size === 1 ? '-' + ((list[0].mun||'municipio').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').toLowerCase()) : '';
+    const d = new Date(); const fname = curMonth!=='all' && curMonth!=='sem-data' ? `retencoes${umaPref}-${curMonth.slice(5)}-${curMonth.slice(0,4)}-${hhmm()}.xlsx` : `retencoes-${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}-${hhmm()}.xlsx`;
     const blob = new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
     if(await saveBlob(blob, fname)) toast('Planilha baixada: '+fname);
   }catch(e){ toast(e.message||'Não foi possível gerar a planilha.'); }
   finally{ btn.disabled = false; btn.textContent = 'Gerar planilha Excel'; }
 }
-$('xlsx').addEventListener('click', makeXlsx);
+$('xlsx').addEventListener('click', abrirEscolhaPrefeituras);
+$('prefTodas').addEventListener('change', e => { for(const c of $('prefLista').querySelectorAll('input')) c.checked = e.target.checked; });
+$('prefLista').addEventListener('change', () => { const cs = [...$('prefLista').querySelectorAll('input')]; $('prefTodas').checked = cs.every(c=>c.checked); });
+$('prefCancelar').addEventListener('click', () => $('dlgPref').close());
+$('prefGerar').addEventListener('click', () => {
+  const sel = new Set([...$('prefLista').querySelectorAll('input:checked')].map(c=>c.value));
+  if(!sel.size){ toast('Escolha pelo menos uma prefeitura.'); return; }
+  $('dlgPref').close(); makeXlsx(sel);
+});
 async function makeRelacaoXlsx(){
   const notes = monthNotes(); const btn = $('rXlsx');
   if(!notes.length){ toast('Nenhuma nota para colocar na planilha.'); return; }
@@ -2045,7 +2085,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-22';
+const BUILD = '2026-12-01-23';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
