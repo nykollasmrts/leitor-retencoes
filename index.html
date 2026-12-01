@@ -102,6 +102,9 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .pill.ret{background:var(--ret-soft);color:var(--ret)}
 .pill.ok{background:var(--ok-soft);color:var(--ok)}
 .pill.chk{background:var(--warn-soft);color:var(--warn)}
+.pill.infra{background:#e3ecf7;color:#1f4e79}
+.pill.rec{background:#e8f3e3;color:#2f6b2a}
+.seg button[data-v="infra"] .dot{background:#1f4e79} .seg button[data-v="rec"] .dot{background:#2f6b2a}
 .pill.ex{background:var(--accent-soft);color:var(--accent-text)}
 .tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .empty{padding:36px 20px;text-align:center;color:var(--muted)}
@@ -311,7 +314,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
     </div>
     <div class="seg" role="radiogroup" aria-label="Mostrar notas" id="seg"></div>
     <select id="filter" hidden aria-hidden="true" tabindex="-1">
-      <option value="all">Todas</option><option value="ret">Com retenção</option><option value="none">Sem retenção</option><option value="chk">Para conferir</option><option value="dup">Duplicadas</option>
+      <option value="all">Todas</option><option value="ret">Com retenção</option><option value="none">Sem retenção</option><option value="chk">Para conferir</option><option value="dup">Duplicadas</option><option value="infra">INFRA</option><option value="rec">REC</option>
     </select>
     <div class="tablebox">
       <table class="ntable">
@@ -414,6 +417,17 @@ function pickIn(map, parents, names){
 const MUN = {'5208707':'Goiânia','5201405':'Aparecida de Goiânia','5220454':'Senador Canedo','5221403':'Trindade','5201108':'Anápolis','5213103':'Mineiros','5218805':'Rio Verde','5211909':'Jataí','5300108':'Brasília','3549904':'São José dos Campos','3508504':'Caçapava','3550308':'São Paulo'};
 const munName = c => { c = String(c||'').trim(); return MUN[c] || (c ? (/^\d+$/.test(c) ? 'Município IBGE '+c : c) : ''); };
 /* regime do prestador: 'sn' Simples ME/EPP · 'mei' · 'normal' não optante · '' não informado */
+/* tipo da nota para os relatórios: REC (receita: corretagem e comissão) ou INFRA (infraestrutura: tudo que é usado na produção — insumos, materiais, obra, propaganda e publicidade, gestão comercial…) */
+const TIPO_NOME = {infra:'INFRA', rec:'REC'};
+const REC_RE = /corretag|comiss[aã]o|comissionamento|intermedia[cç][aã]o (?:imobili|de (?:venda|im[oó]ve|lote|unidade))|agenciamento imobili|honor[aá]rios? de (?:venda|intermedia)|premia[cç][aã]o (?:de|por) venda/i;
+function tipoAuto(n){
+  const item = String(n.item||'').replace(/\D/g,'');
+  if(/^0?1005/.test(item) || /^0?1009/.test(item)) return 'rec';          // 10.05 corretagem/intermediação · 10.09 representação comercial (comissão)
+  if(REC_RE.test(String(n.desc||''))) return 'rec';
+  if(/\bcorretor|corretora de im[oó]veis|imobili[aá]ria\b|negocios imobiliarios/i.test(String(n.prest||''))) return 'rec';
+  return 'infra';
+}
+const tipoDe = n => n.tipo || tipoAuto(n);
 const REG_NOME = {sn:'Simples Nacional', mei:'MEI', normal:'Não optante do Simples', '':'Regime não informado'};
 function regXml(m, kind){
   const P = (...names) => pick(m, names);
@@ -1074,7 +1088,7 @@ const monthLabel = m => m==='sem-data' ? 'Sem data' : MESES[+m.slice(5)-1].repla
 let curMonth = 'all';
 const monthNotes = () => curMonth==='all' ? allNotes() : allNotes().filter(n=>monthOf(n)===curMonth);
 const allNotes = () => notes;
-const KEEP = ['uid','fonte','arq','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
+const KEEP = ['uid','fonte','arq','tipo','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
 const pack = n => { const o = {}; for(const k of KEEP) if(n[k]!==undefined) o[k]=n[k]; return o; };
 
 /* ---------- base compartilhada (Supabase): login, gravação nota a nota e tempo real ---------- */
@@ -1331,7 +1345,7 @@ function addNotes(list, origem){
       const ex = notes.find(o => !novas.has(o) && dupKey(o) === k);
       if(ex){
         const a = analisar(n); n.checks = [...new Set([...(n.checks||[]), ...a.warn])]; n.info = [...new Set([...(n.info||[]), ...a.info])]; n.analisada = true;
-        const manter = {id:ex.id, uid:ex.uid, addedAt:ex.addedAt};
+        const manter = {id:ex.id, uid:ex.uid, addedAt:ex.addedAt}; if(ex.tipo) manter.tipo = ex.tipo;
         for(const key of Object.keys(ex)) delete ex[key];
         Object.assign(ex, n, manter);
         updated++; afetadas.push(ex); const m = monthOf(ex); months[m] = (months[m]||0)+1;
@@ -1432,7 +1446,7 @@ function render(){
 function renderTable(){
   const notes = monthNotes();
   const f = $('filter').value;
-  const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)));
+  const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)) || (f==='infra'||f==='rec')&&tipoDe(n)===f);
   computeDups();
   $('rmDup').hidden = !dupIds.size; $('rmDup').textContent = dupIds.size>1 ? `Remover ${dupIds.size} duplicadas` : 'Remover duplicada';
   const comRet = notes.filter(hasRet).length;
@@ -1441,10 +1455,10 @@ function renderTable(){
   $('count').textContent = curMonth==='all' ? 'Notas de todos os meses' : 'Notas de '+monthLabel(curMonth).toLowerCase();
   const somaRet = notes.reduce((t,n)=>t+TAXES.reduce((u,[k])=>u+(n.ret[k]||0),0),0);
   $('countSub').textContent = notes.length ? `${brl(somaRet)} retidos em ${comRet} de ${notes.length} nota${notes.length>1?'s':''}` : 'Nenhuma nota neste mês ainda';
-  const cnt = {all:notes.length, ret:comRet, none:notes.length-comRet, chk:notes.filter(n=>n.checks.length).length, dup:notes.filter(n=>dupIds.has(n.id)).length};
-  const lbl = {all:'Todas', ret:'Com retenção', none:'Sem retenção', chk:'Para conferir', dup:'Duplicadas'};
+  const cnt = {all:notes.length, ret:comRet, none:notes.length-comRet, chk:notes.filter(n=>n.checks.length).length, dup:notes.filter(n=>dupIds.has(n.id)).length, infra:notes.filter(n=>tipoDe(n)==='infra').length, rec:notes.filter(n=>tipoDe(n)==='rec').length};
+  const lbl = {all:'Todas', ret:'Com retenção', none:'Sem retenção', chk:'Para conferir', dup:'Duplicadas', infra:'INFRA', rec:'REC'};
   const fv = $('filter').value;
-  $('seg').innerHTML = Object.keys(lbl).filter(v => v==='all'||v==='ret'||v==='none'||cnt[v]>0||v===fv)
+  $('seg').innerHTML = Object.keys(lbl).filter(v => v==='all'||v==='ret'||v==='none'||v==='infra'||v==='rec'||cnt[v]>0||v===fv)
     .map(v=>`<button type="button" role="radio" data-v="${v}" aria-checked="${v===fv}">${v==='all'||v==='none'?'':'<span class="dot"></span>'}${lbl[v]}<span class="c">${cnt[v]}</span></button>`).join('');
 
   $('totals').innerHTML = TAXES.map(([k,l])=>{
@@ -1460,6 +1474,7 @@ function renderTable(){
   $('rows').innerHTML = shown.map(n=>{
     const st = status(n);
     const tags = [
+      `<span class="pill ${tipoDe(n)==='rec'?'rec':'infra'}" title="${tipoDe(n)==='rec'?'Receita: corretagem e comissão':'Infraestrutura: produção, insumos, materiais, publicidade, gestão comercial'}${n.tipo?' (definido à mão)':''}">${TIPO_NOME[tipoDe(n)]}</span>`,
       `<span class="pill ex">${REG_NOME[n.reg||'']}</span>`,
       hasRet(n)?'<span class="pill ret">Com retenção</span>':'<span class="pill ok">Sem retenção</span>',
       n.checks.length?'<span class="pill chk">Conferir</span>':'',
@@ -1483,10 +1498,10 @@ function renderTable(){
 function tsv(){
   const notes = monthNotes();
   const f = $('filter').value;
-  const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)));
+  const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)) || (f==='infra'||f==='rec')&&tipoDe(n)===f);
   const nb = v => (v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const head = ['Nota','Data','Origem','Prestador','CNPJ prestador','Tomador','CNPJ tomador','Valor serviço',...TAXES.map(t=>t[1]+' retido'),'Situação'];
-  const lines = shown.map(n=>[n.num,fmtDate(n.date),n.src,n.prest,fmtDoc(n.prestDoc),n.tom,fmtDoc(n.tomDoc),nb(n.valor),...TAXES.map(([k])=>nb(n.ret[k])),hasRet(n)?'Com retenção':'Sem retenção'].map(x=>String(x??'').replace(/\t|\n/g,' ')).join('\t'));
+  const head = ['Tipo','Nota','Data','Origem','Prestador','CNPJ prestador','Tomador','CNPJ tomador','Valor serviço',...TAXES.map(t=>t[1]+' retido'),'Situação'];
+  const lines = shown.map(n=>[TIPO_NOME[tipoDe(n)],n.num,fmtDate(n.date),n.src,n.prest,fmtDoc(n.prestDoc),n.tom,fmtDoc(n.tomDoc),nb(n.valor),...TAXES.map(([k])=>nb(n.ret[k])),hasRet(n)?'Com retenção':'Sem retenção'].map(x=>String(x??'').replace(/\t|\n/g,' ')).join('\t'));
   return [head.join('\t'),...lines].join('\n');
 }
 function toast(msg, undo){
@@ -1609,6 +1624,7 @@ function editorRow(n){
       ${f('num','Número',n.num||'')}${f('date','Emissão (dd/mm/aaaa)',dateBR(n.date))}${f('mun','Prefeitura (ISS)',n.mun||'','wide')}
       ${f('prest','Prestador',n.prest||'','wide')}${f('prestDoc','CNPJ prestador',fmtDoc(n.prestDoc))}
       ${f('tom','Tomador',n.tom||'','wide')}${f('tomDoc','CNPJ tomador',fmtDoc(n.tomDoc))}
+      <label class="ef"><span>Tipo (relatórios)</span><select id="ed-tipo"><option value=""${!n.tipo?' selected':''}>Automático (${TIPO_NOME[tipoAuto(n)]})</option><option value="infra"${n.tipo==='infra'?' selected':''}>INFRA – infraestrutura</option><option value="rec"${n.tipo==='rec'?' selected':''}>REC – receita</option></select></label>
       <label class="ef wide"><span>Regime do prestador</span><select id="ed-reg">${Object.entries(REG_NOME).map(([v,l])=>`<option value="${v}"${(n.reg||'')===v?' selected':''}>${l}</option>`).join('')}</select></label>
       ${f('valor','Valor do serviço',moneyIn(n.valor))}${f('liq','Valor líquido',moneyIn(n.liq))}
       ${TAXES.map(([k,l])=>f(k,l+' retido',moneyIn(n.ret[k]))).join('')}
@@ -1623,7 +1639,7 @@ $('rows').addEventListener('submit', e => {
   n.num = g('num'); n.mun = g('mun'); n.prest = g('prest'); n.tom = g('tom');
   n.prestDoc = g('prestDoc').replace(/\D/g,''); n.tomDoc = g('tomDoc').replace(/\D/g,'');
   const dt = g('date').match(/(\d{2})\/(\d{2})\/(\d{4})/); n.date = dt ? `${dt[3]}-${dt[2]}-${dt[1]}` : g('date');
-  n.reg = g('reg');
+  n.reg = g('reg'); n.tipo = g('tipo') || undefined; if(!n.tipo) delete n.tipo;
   n.valor = num(g('valor')); n.liq = num(g('liq')); if(!n.base || n.base===n.valor) n.base = n.valor;
   for(const [k] of TAXES) n.ret[k] = num(g(k));
   const a = analisar(n); n.checks = a.warn; n.info = a.info; n.editada = true; n.analisada = true;
@@ -1717,18 +1733,18 @@ function renderRelacao(){
 function sheetTodas(wb, list){
   // Modelo de conferência: NF, remetente (prestador), emissão, valor e tomador
   const ws = wb.addWorksheet('Relação de notas', {views:[{state:'frozen', ySplit:1, showGridLines:false}]});
-  const head = ['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','EMISSÃO','VALOR'];
-  ws.columns = [{width:45},{width:55},{width:12},{width:45},{width:14},{width:16}];
+  const head = ['TOMADOR','ENDEREÇO DO TOMADOR','NF','REMETENTE','EMISSÃO','VALOR','TIPO'];
+  ws.columns = [{width:45},{width:55},{width:12},{width:45},{width:14},{width:16},{width:9}];
   const B = {top:thin,bottom:thin,left:thin,right:thin};
   let r = ws.addRow(head);
   for(let c=1;c<=head.length;c++){ const cell = r.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:11}; cell.alignment = {horizontal:'center', vertical:'middle'}; cell.border = B; }
   const sorted = relacaoOrdem(list);
   for(const n of sorted){
-    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), toDate(n.date), n.valor||0]);
+    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), toDate(n.date), n.valor||0, TIPO_NOME[tipoDe(n)]]);
     styleRow(r,1,head.length,{border:B});
     r.getCell(3).alignment = {horizontal:'center'};
     r.getCell(5).numFmt = 'dd/mm/yyyy'; r.getCell(5).alignment = {horizontal:'center'};
-    r.getCell(6).numFmt = '#,##0.00';
+    r.getCell(6).numFmt = '#,##0.00'; r.getCell(7).alignment = {horizontal:'center'};
   }
   if(r.number > 1) ws.autoFilter = {from:{row:1,column:1}, to:{row:r.number,column:head.length}};
 }
@@ -1746,12 +1762,19 @@ async function makeXlsx(){
     const abaRetencoes = (nome, notas, RET) => {
     const ws = wb.addWorksheet(nome, {views:[{showGridLines:false}]});
     ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
-    const list = notas;
+    const COLS = 6 + RET.length*2 + 1;
+    for(const [tp, titulo, cor] of [['infra','INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)','1F4E79'],['rec','REC — RECEITA (corretagem e comissão)','2F6B2A']]){
+    const list = notas.filter(n => tipoDe(n)===tp);
+    if(!list.length) continue;
+    const tr = ws.addRow([titulo]); ws.mergeCells(tr.number,1,tr.number,COLS); tr.height = 24;
+    for(let c=1;c<=COLS;c++){ const cell = tr.getCell(c); cell.fill = FILL(cor); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:13}; cell.alignment = {horizontal:'center', vertical:'middle'}; }
+    ws.addRow([]);
     const groups = {};
     const names = {};
     for(const n of list){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
     for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
       blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0))), RET);
+    }
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
@@ -1967,7 +1990,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-13';
+const BUILD = '2026-12-01-14';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
