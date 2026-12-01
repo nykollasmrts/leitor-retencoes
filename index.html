@@ -1240,22 +1240,34 @@ function completarEndereco(list){
   }
   return k;
 }
-/* entrada de notas: ignora as que já estão salvas */
+/* entrada de notas: nota que já está salva é lida de novo e atualizada (menos as corrigidas à mão no ✎) */
 function addNotes(list, origem){
   completarEndereco(list);
-  const have = new Set(notes.map(dupKey)); let added = 0, skipped = 0; const months = {};
+  const have = new Set(notes.map(dupKey)); let added = 0, skipped = 0, updated = 0; const months = {};
+  const novas = new Set(), afetadas = [];
   for(const n of list){
     const k = dupKey(n);
-    if(have.has(k) && !n._sameBatchDup){ skipped++; continue; }
+    if(have.has(k) && !n._sameBatchDup){
+      const ex = notes.find(o => !novas.has(o) && dupKey(o) === k);
+      if(ex && !ex.editada){
+        const a = analisar(n); n.checks = [...new Set([...(n.checks||[]), ...a.warn])]; n.info = [...new Set([...(n.info||[]), ...a.info])]; n.analisada = true;
+        const manter = {id:ex.id, uid:ex.uid, addedAt:ex.addedAt};
+        for(const key of Object.keys(ex)) delete ex[key];
+        Object.assign(ex, n, manter);
+        updated++; afetadas.push(ex); const m = monthOf(ex); months[m] = (months[m]||0)+1;
+      } else { skipped++; if(ex){ const m = monthOf(ex); months[m] = (months[m]||0)+1; } }
+      continue;
+    }
+    novas.add(n); afetadas.push(n);
     have.add(k); n.id = ++noteSeq; n.uid ||= novoUid(); n.addedAt ||= new Date().toISOString(); n.checks ||= []; n.ret ||= {};
     if(!n.analisada){ const a = analisar(n); n.checks = [...new Set([...n.checks, ...a.warn])]; n.info = [...new Set([...(n.info||[]), ...a.info])]; n.analisada = true; }
     notes.push(n); added++; const m = monthOf(n); months[m] = (months[m]||0)+1;
   }
   const best = Object.entries(months).sort((a,b)=>b[1]-a[1])[0];
   refreshMonths(best ? best[0] : undefined);
-  render(); if(added) persist();
-  if(origem) toast(`${added} nota${added===1?'':'s'} adicionada${added===1?'':'s'} ${origem}${skipped?` · ${skipped} já estava${skipped>1?'m':''} salva${skipped>1?'s':''}`:''}.`);
-  return {added, skipped};
+  render(); if(added || updated) persist();
+  if(origem) toast(`${added} nota${added===1?'':'s'} adicionada${added===1?'':'s'} ${origem}${updated?` · ${updated} já salva${updated>1?'s':''} lida${updated>1?'s':''} de novo`:''}${skipped?` · ${skipped} corrigida${skipped>1?'s':''} à mão mantida${skipped>1?'s':''}`:''}.`);
+  return {added, skipped, updated, afetadas};
 }
 
 let noteSeq = 0, failed = [];
@@ -1263,7 +1275,7 @@ async function handleFiles(list){
   warnLog = []; failed = [];
   const warn = m => warnLog.push(m);
   list = await expandZips(list, warn);
-  let k = 0, totAdd = 0, totSkip = 0;
+  let k = 0, totAdd = 0, totSkip = 0, totUpd = 0;
   for(const f of list){
     k++; if(list.length > 1) progress(`Lendo arquivo ${k} de ${list.length}: ${f.name}…`);
     const before = warnLog.length;
@@ -1284,7 +1296,7 @@ async function handleFiles(list){
     }
     got.forEach(n=>{ n.fileObj = f; });
     const r = addNotes(got);
-    if(await guardarArquivo(got, f)) persist(); totAdd += r.added; totSkip += r.skipped;
+    if(await guardarArquivo(r.afetadas, f)) persist(); totAdd += r.added; totSkip += r.skipped; totUpd += r.updated;
     if((!got.length || warnLog.length > before) && !/\.zip$/i.test(f.name)) if(!failed.includes(f)) failed.push(f);
     render();
   }
@@ -1302,7 +1314,7 @@ async function handleFiles(list){
   const dlf = $('dlFailed'); if(dlf) dlf.onclick = () => downloadFiles(failed, 'notas-nao-lidas');
   const rtf = $('retryFailed'); if(rtf) rtf.onclick = () => { const fs = [...failed]; $('errors').hidden = true; handleFiles(fs); };
   render();
-  if(totAdd || totSkip) toast(`${totAdd} nota${totAdd===1?'':'s'} adicionada${totAdd===1?'':'s'}${curMonth!=='all'?' em '+monthLabel(curMonth).toLowerCase():''}${totSkip?` · ${totSkip} já estava${totSkip>1?'m':''} salva${totSkip>1?'s':''} e ${totSkip>1?'foram ignoradas':'foi ignorada'}`:''}.`);
+  if(totAdd || totSkip || totUpd) toast(`${totAdd} nota${totAdd===1?'':'s'} adicionada${totAdd===1?'':'s'}${curMonth!=='all'?' em '+monthLabel(curMonth).toLowerCase():''}${totUpd?` · ${totUpd} já estava${totUpd>1?'m':''} salva${totUpd>1?'s':''} e ${totUpd>1?'foram lidas':'foi lida'} de novo`:''}${totSkip?` · ${totSkip} corrigida${totSkip>1?'s':''} à mão no ✎ ${totSkip>1?'foram mantidas':'foi mantida'} (exclua para ler de novo)`:''}.`);
 }
 
 /* ---------- duplicadas e exclusão ---------- */
@@ -1875,7 +1887,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-6';
+const BUILD = '2026-12-01-7';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
