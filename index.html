@@ -666,10 +666,11 @@ async function readPdf(file, warn, bytes){
     if(local){ found.push(local); continue; }
     try{
       let T = text;
-      if(isImage){ progress(`Reconhecendo o texto da página ${i} de ${file.name}… (pode levar alguns segundos)`); T = await ocr(await pageToBlob(page, 2400, 'image/png')); }
+      let oi = null;
+      if(isImage){ progress(`Reconhecendo o texto da página ${i} de ${file.name}… (pode levar alguns segundos)`); T = await ocr(await pageToBlob(page, 2400, 'image/png')); oi = ocr.itens; }
       if(!NOTE_HINT.test(T)){ skipped++; continue; }
-      const n = melhorLeitura(isImage ? [() => parsePdfText(T, file.name)] : [() => parseDanfse(items, file.name), () => parsePdfSmart(items, T, file.name), () => parsePdfText(T, file.name)], T);
-      n.page = i; n.fonte = isImage ? {t:'ocr', T} : fontePdf(T, items); found.push(n);
+      const n = isImage ? lerOcr(T, oi, file.name, 'PDF') : melhorLeitura([() => parseDanfse(items, file.name), () => parsePdfSmart(items, T, file.name), () => parsePdfText(T, file.name)], T);
+      n.page = i; n.fonte = isImage ? {...fontePdf(T, oi||[]), t:'ocr'} : fontePdf(T, items); found.push(n);
     }catch(e){ warn(`${file.name}, página ${i}: ${e.message||'não foi possível ler'}`); }
   }
   if(!found.length && skipped && !warnedAny(file.name)) warn(`${file.name}: nenhuma página com nota fiscal foi encontrada.`);
@@ -686,7 +687,8 @@ async function readImage(file, warn){
     progress(`Reconhecendo o texto de ${file.name}… (pode levar alguns segundos)`);
     const T = await ocr(file);
     if(!NOTE_HINT.test(T)){ warn(`${file.name}: a imagem não parece ser uma nota fiscal.`); return []; }
-    return [parsePdfText(T, file.name, 'Imagem')];
+    const n = lerOcr(T, ocr.itens, file.name, 'Imagem'); n.fonte = {...fontePdf(T, ocr.itens||[]), t:'ocr'};
+    return [n];
   }catch(e){ warn(`${file.name}: ${e.message||'não foi possível ler'}`); return []; }
 }
 let warnLog = [];
@@ -771,7 +773,7 @@ function lerDeNovo(n){
   const f = n.fonte; if(!f) return null;
   if(f.t==='xml'){ const all = parseXmlText(f.x, n.file); return all.find(o => String(o.num)===String(n.num)) || all[0]; }
   if(f.t==='pdf'){ const it = itemsDe(f); return melhorLeitura([() => parseDanfse(it, n.file), () => parsePdfSmart(it, f.T, n.file), () => parsePdfText(f.T, n.file)], f.T); }
-  if(f.t==='ocr') return melhorLeitura([() => parsePdfText(f.T, n.file)], f.T);
+  if(f.t==='ocr') return lerOcr(f.T, itemsDe(f), n.file, n.src);
   return null;
 }
 const CAMPOS = ['num','date','valor','liq','prestDoc','tomDoc','prest','tom','mun','aliq','base','item','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
@@ -933,9 +935,9 @@ function parseDanfse(items, fileName){
   const vIss = M(/^ISSQN APURADO/, /^VALOR DO ISSQN/, /^ISSQN RETIDO/);
   n.ret.iss = (/RETIDO/.test(retIss) && !/NAO RETIDO/.test(retIss)) ? vIss : 0;
   n.ret.irrf = moneyOf(B(/^IRRF$/)) || moneyOf(B(/^IRRF\b(?!.*APURA)/));
-  n.ret.inss = M(/^CONTRIBUICAO PREVIDENCIARIA ?- ?RETIDA/);
+  n.ret.inss = M(/^CONTRIBUICAO PREVIDENCIARIA( ?- ?RETIDA)?$/, /^CONTRIBUICAO PREVIDENCIARIA ?- ?RETIDA/);
   // "PIS/COFINS - Débito Apuração Própria" não é retenção. PIS+COFINS+CSLL retidos vêm somados em "Contribuições Sociais - Retidas"
-  const cs = M(/^CONTRIBUICOES SOCIAIS ?- ?RETIDAS/);
+  const cs = M(/^CONTRIBUICOES SOCIAIS( ?- ?RETIDAS)?$/, /^CONTRIBUICOES SOCIAIS ?- ?RETIDAS/);
   n.ret.pis = 0; n.ret.cofins = 0; n.ret.csll = 0;
   if(cs > 0){
     const r = n.valor ? cs/n.valor*100 : 0;
@@ -956,8 +958,37 @@ async function ocr(blob){
     await new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'; sc.onload=res; sc.onerror=()=>rej(new Error('o leitor de imagem não carregou (confira a internet)')); document.head.appendChild(sc); });
   }
   tessWorker ||= await Tesseract.createWorker('por');
-  const { data } = await tessWorker.recognize(blob);
+  const { data } = await tessWorker.recognize(blob, {}, {text:true, blocks:true});
+  ocr.itens = ocrItens(data);
   return data.text.replace(/\s+/g,' ');
+}
+/* transforma as palavras reconhecidas (com posição) em blocos de texto iguais aos de um PDF, para ler o DANFSe pelos rótulos */
+function ocrItens(data){
+  let lines = data.lines;
+  if(!lines || !lines.length){ lines = []; for(const b of data.blocks||[]) for(const p of b.paragraphs||[]) for(const l of p.lines||[]) lines.push(l); }
+  const out = [];
+  for(const l of lines){
+    let cur = null;
+    for(const w of (l.words||[])){
+      const t = String(w.text||'').trim(); if(!t) continue;
+      const b = w.bbox, h = b.y1 - b.y0;
+      if(cur && b.x0 - cur.x1 < h * 2){ cur.s += ' ' + t; cur.x1 = b.x1; cur.y0 = Math.min(cur.y0, b.y0); cur.y1 = Math.max(cur.y1, b.y1); }
+      else { if(cur) out.push(cur); cur = {s:t, x0:b.x0, x1:b.x1, y0:b.y0, y1:b.y1}; }
+    }
+    if(cur) out.push(cur);
+  }
+  // escala para o tamanho de letra de um PDF (~8 pontos), para as distâncias da leitura por rótulo valerem
+  const hs = out.map(c => c.y1 - c.y0).sort((a,b)=>a-b); const med = hs[Math.floor(hs.length/2)] || 8; const f = 8 / med;
+  return out.map(c => ({s:c.s, n:norm(c.s), x:c.x0*f, y:-c.y1*f, w:(c.x1-c.x0)*f, h:(c.y1-c.y0)*f}));
+}
+/* leitura local de imagem/PDF escaneado: tenta o modelo do DANFSe pelos rótulos e a leitura por texto */
+function lerOcr(T, it, fileName, src){
+  const fns = [];
+  if(it && it.length) fns.push(() => parseDanfse(it, fileName), () => parsePdfSmart(it, T, fileName));
+  fns.push(() => parsePdfText(T, fileName, src));
+  const n = melhorLeitura(fns, T); n.src = src || n.src;
+  if(!n.reg) n.reg = regTexto(T);
+  return n;
 }
 
 /* ---------- arquivos ---------- */
@@ -1887,7 +1918,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-8';
+const BUILD = '2026-12-01-9';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
