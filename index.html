@@ -2085,7 +2085,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-23';
+const BUILD = '2026-12-01-24';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
@@ -2140,8 +2140,15 @@ if(abaSalva!=='notas') showTab(abaSalva);
       let feito = false; try{ feito = localStorage.getItem('leitor-migrado-equipe')==='1'; }catch(e){}
       if(!feito && window.indexedDB){
         try{ await idb.open(); const locais = await idb.getAll();
-          if(locais.length){ const r = addNotes(locais.map(n => ({...n})), 'deste navegador para a base da equipe'); }
-          try{ localStorage.setItem('leitor-migrado-equipe','1'); }catch(e){}
+          const enviar = () => { addNotes(locais.map(n => ({...n})), 'deste navegador para a base da equipe'); try{ localStorage.setItem('leitor-migrado-equipe','1'); }catch(e){} const b = $('migBar'); if(b) b.remove(); };
+          if(locais.length && !saved.length) enviar();          // base vazia: as notas deste navegador viram a base da equipe
+          else if(locais.length){                                // base já tem notas: só envia se a pessoa pedir
+            const b = document.createElement('div'); b.id = 'migBar'; b.className = 'errors';
+            b.innerHTML = `Este navegador tem <b>${locais.length} nota${locais.length>1?'s':''}</b> guardada${locais.length>1?'s':''} só aqui, fora da base da equipe. <button type="button" class="mini" id="migSim">Enviar para a base da equipe</button> <button type="button" class="mini" id="migNao">Não enviar</button>`;
+            $('errors').before(b);
+            $('migSim').onclick = enviar;
+            $('migNao').onclick = () => { try{ localStorage.setItem('leitor-migrado-equipe','1'); }catch(e){} b.remove(); };
+          } else { try{ localStorage.setItem('leitor-migrado-equipe','1'); }catch(e){} }
         }catch(e){}
       }
     }
