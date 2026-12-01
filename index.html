@@ -600,13 +600,25 @@ function fromClaude(r, fileName, pageNo, src='PDF'){
   if(r.duvida) n.checks.push(String(r.duvida));
   return n;
 }
-function pageToBlob(page, maxSide=1700, type='image/jpeg'){
+function pageToBlob(page, maxSide=1700, type='image/jpeg', nitido=false){
   const vp1 = page.getViewport({scale:1});
-  const scale = Math.min(3, maxSide / Math.max(vp1.width, vp1.height));
+  const scale = Math.min(nitido ? 5 : 3, maxSide / Math.max(vp1.width, vp1.height));
   const vp = page.getViewport({scale});
   const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
-  return page.render({canvasContext:ctx, viewport:vp}).promise.then(()=>new Promise(res=>c.toBlob(res,type,0.9)));
+  return page.render({canvasContext:ctx, viewport:vp}).promise.then(()=>{ if(nitido) realcar(ctx, c.width, c.height); return new Promise(res=>c.toBlob(res,type,0.95)); });
+}
+/* para o OCR: tons de cinza com contraste forte (texto preto, fundo branco), o que reduz letra trocada */
+function realcar(ctx, w, h){
+  try{
+    const img = ctx.getImageData(0, 0, w, h), d = img.data;
+    for(let i=0;i<d.length;i+=4){
+      let g = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
+      g = g < 110 ? 0 : g > 200 ? 255 : (g - 110) * 255 / 90;
+      d[i] = d[i+1] = d[i+2] = g;
+    }
+    ctx.putImageData(img, 0, 0);
+  }catch(e){}
 }
 
 /* Descobre o que o arquivo é pelo conteúdo, não pelo nome */
@@ -667,7 +679,7 @@ async function readPdf(file, warn, bytes){
     try{
       let T = text;
       let oi = null;
-      if(isImage){ progress(`Reconhecendo o texto da página ${i} de ${file.name}… (pode levar alguns segundos)`); T = await ocr(await pageToBlob(page, 2400, 'image/png')); oi = ocr.itens; }
+      if(isImage){ progress(`Reconhecendo o texto da página ${i} de ${file.name}… (pode levar alguns segundos)`); T = await ocr(await pageToBlob(page, 3000, 'image/png', true)); oi = ocr.itens; }
       if(!NOTE_HINT.test(T)){ skipped++; continue; }
       const n = isImage ? lerOcr(T, oi, file.name, 'PDF') : melhorLeitura([() => parseDanfse(items, file.name), () => parsePdfSmart(items, T, file.name), () => parsePdfText(T, file.name)], T);
       n.page = i; n.fonte = isImage ? {...fontePdf(T, oi||[]), t:'ocr'} : fontePdf(T, items); found.push(n);
@@ -914,7 +926,7 @@ function parseDanfse(items, fileName){
   const n = {file:fileName, src:'PDF', kind:'pdf', checks:[], info:[], ret:{}, ia:true};
   const B = re => below(items, re);
   const M = (...res) => { for(const re of res){ const v = moneyOf(B(re)); if(v) return v; } return 0; };
-  n.num = (B(/^NUMERO DA NFS-?E\b/)||'').replace(/\D/g,'');
+  n.num = (B(/^NUMERO DA NFS-?E\b/)||'').replace(/^[lI|]$/,'1').replace(/[Oo](?=\d)|(?<=\d)[Oo]/g,'0').replace(/\D/g,'');
   n.date = ((B(/^(DATA E HORA DA )?EMISSAO DA NFS-?E/)||'').match(/\d{2}\/\d{2}\/\d{4}/)||[''])[0];
   const DOC = /^(CPF \/ CNPJ|CNPJ \/ CPF)( \/ NIF)?$/;
   n.prestDoc = below(items,DOC,0)||''; n.tomDoc = below(items,DOC,1)||'';
@@ -970,24 +982,53 @@ async function ocr(blob){
   ocr.itens = ocrItens(data);
   return data.text.replace(/\s+/g,' ');
 }
+/* rótulos do DANFSe: um texto do OCR parecido com um deles (até ~20% de letras diferentes) passa a valer como o rótulo certo */
+const ROTULOS = ['NUMERO DA NFS-E','COMPETENCIA DA NFS-E','DATA E HORA DA EMISSAO DA NFS-E','EMISSAO DA NFS-E','CNPJ / CPF / NIF','NOME / NOME EMPRESARIAL',
+  'CODIGO DE TRIBUTACAO NACIONAL / MUNICIPAL','MUNICIPIO / SIGLA UF / PAIS DE INCIDENCIA DO ISSQN','BC ISSQN','ALIQUOTA APLICADA','RETENCAO DO ISSQN','ISSQN APURADO',
+  'IRRF','CONTRIBUICAO PREVIDENCIARIA - RETIDA','CONTRIBUICOES SOCIAIS - RETIDAS','DESCRICAO CONTRIB. SOCIAIS - RETIDAS','PIS - DEBITO APURACAO PROPRIA','COFINS - DEBITO APURACAO PROPRIA',
+  'VALOR TOTAL DA NFS-E','VALOR DA OPERACAO / SERVICO','VALOR LIQUIDO DA NFS-E','TOTAL DAS RETENCOES (ISSQN / FEDERAIS)','SIMPLES NACIONAL NA DATA DE COMPETENCIA','REGIME DE APURACAO TRIBUTARIA PELO SN'];
+const soLetras = t => t.replace(/[^A-Z0-9]/g,'');
+function distancia(a, b){
+  if(Math.abs(a.length - b.length) > Math.max(3, b.length*0.25)) return 99;
+  let prev = Array.from({length:b.length+1}, (_,j)=>j);
+  for(let i=1;i<=a.length;i++){ const cur=[i]; for(let j=1;j<=b.length;j++) cur[j] = Math.min(prev[j]+1, cur[j-1]+1, prev[j-1] + (a[i-1]===b[j-1]?0:1)); prev = cur; }
+  return prev[b.length];
+}
+function rotuloCerto(n){
+  const a = soLetras(n); if(a.length < 4 || /\d{3}/.test(a)) return n;
+  let best = null, bd = 99;
+  for(const r of ROTULOS){ const b = soLetras(r); const d = distancia(a, b); if(d < bd){ bd = d; best = r; } }
+  return best && bd <= Math.max(1, Math.round(soLetras(best).length * 0.2)) ? best : n;
+}
+const numeroOcr = t => { if(!/^[R$\s\dOolI|SB.,%\/:-]+$/.test(t) || (t.match(/\d/g)||[]).length < 2) return t; return t.replace(/[Oo]/g,'0').replace(/[lI|]/g,'1').replace(/S/g,'5').replace(/B/g,'8'); };
 /* transforma as palavras reconhecidas (com posição) em blocos de texto iguais aos de um PDF, para ler o DANFSe pelos rótulos */
 function ocrItens(data){
   let lines = data.lines;
   if(!lines || !lines.length){ lines = []; for(const b of data.blocks||[]) for(const p of b.paragraphs||[]) for(const l of p.lines||[]) lines.push(l); }
+  // junta palavras da mesma linha visual (mesmo que o OCR as tenha separado em linhas diferentes) quando estão próximas
+  const ws = [];
+  for(const l of lines) for(const w of (l.words||[])){ const t = String(w.text||'').trim(); if(t) ws.push({t, ...w.bbox}); }
+  ws.sort((a,b) => ((a.y0+a.y1)/2 - (b.y0+b.y1)/2) || a.x0 - b.x0);
+  const rows = [];
+  for(const w of ws){
+    const cy = (w.y0+w.y1)/2, h = w.y1 - w.y0;
+    const r = rows.find(r => Math.abs(r.cy - cy) < Math.max(h, r.h) * 0.5);
+    if(r) r.ws.push(w); else rows.push({cy, h, ws:[w]});
+  }
   const out = [];
-  for(const l of lines){
+  for(const r of rows){
+    r.ws.sort((a,b)=>a.x0-b.x0);
     let cur = null;
-    for(const w of (l.words||[])){
-      const t = String(w.text||'').trim(); if(!t) continue;
-      const b = w.bbox, h = b.y1 - b.y0;
-      if(cur && b.x0 - cur.x1 < h * 2){ cur.s += ' ' + t; cur.x1 = b.x1; cur.y0 = Math.min(cur.y0, b.y0); cur.y1 = Math.max(cur.y1, b.y1); }
-      else { if(cur) out.push(cur); cur = {s:t, x0:b.x0, x1:b.x1, y0:b.y0, y1:b.y1}; }
+    for(const w of r.ws){
+      const h = w.y1 - w.y0;
+      if(cur && w.x0 - cur.x1 < Math.max(h, cur.y1 - cur.y0) * 1.6){ cur.s += ' ' + w.t; cur.x1 = w.x1; cur.y0 = Math.min(cur.y0, w.y0); cur.y1 = Math.max(cur.y1, w.y1); }
+      else { if(cur) out.push(cur); cur = {s:w.t, x0:w.x0, x1:w.x1, y0:w.y0, y1:w.y1}; }
     }
     if(cur) out.push(cur);
   }
   // escala para o tamanho de letra de um PDF (~8 pontos), para as distâncias da leitura por rótulo valerem
   const hs = out.map(c => c.y1 - c.y0).sort((a,b)=>a-b); const med = hs[Math.floor(hs.length/2)] || 8; const f = 8 / med;
-  return out.map(c => ({s:c.s, n:norm(c.s), x:c.x0*f, y:-c.y1*f, w:(c.x1-c.x0)*f, h:(c.y1-c.y0)*f}));
+  return out.map(c => { const s2 = numeroOcr(c.s); return {s:s2, n:rotuloCerto(norm(s2)), x:c.x0*f, y:-c.y1*f, w:(c.x1-c.x0)*f, h:(c.y1-c.y0)*f}; });
 }
 /* leitura local de imagem/PDF escaneado: tenta o modelo do DANFSe pelos rótulos e a leitura por texto */
 function lerOcr(T, it, fileName, src){
@@ -1926,7 +1967,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-10';
+const BUILD = '2026-12-01-13';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
