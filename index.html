@@ -1715,17 +1715,16 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
     subtot.add(r.number); subRows.push(r.number);
   }
   // total da prefeitura = soma dos totais de REC e INFRA, separado e em destaque
-  for(let k=0;k<2;k++) rotulos.add(ws.addRow([]).number);
+  rotulos.add(ws.addRow([]).number);
   const soma = c => subRows.map(x => L(c)+x).join('+');
   const tot = ['TOTAL DA PREFEITURA (REC + INFRA)','','','',{formula:soma(5), result:sumOf(list,n=>n.valor)},{formula:soma(6), result:sumOf(list,n=>n.base||n.valor)}];
   RET.forEach(()=>tot.push(''));
   RET.forEach(([k],i)=>tot.push({formula:soma(R0+i), result:sumOf(list,n=>n.ret[k])}));
   tot.push({formula:soma(COLS), result:sumOf(list,totRet)});
   r = ws.addRow(tot);
-  const grosso = {style:'medium', color:{argb:'FF7F2A26'}};
-  styleRow(r,1,COLS,{fill:'7F2A26',bold:true,border:{top:grosso,bottom:grosso,left:thin,right:thin}});
-  for(let c=1;c<=COLS;c++) r.getCell(c).font = {bold:true, size:12, name:'Calibri', color:{argb:'FFFFFFFF'}};
-  r.height = 26;
+  // destaque discreto: mesma cor do título da prefeitura, letra normal, borda dupla em cima
+  styleRow(r,1,COLS,{fill:C.title,bold:true,border:{top:{style:'double', color:{argb:'FF7F7F7F'}},bottom:thin,left:thin,right:thin}});
+  r.height = 18;
   for(let i=first;i<=r.number;i++){ if(rotulos.has(i)) continue; const row=ws.getRow(i); const total = subtot.has(i) || i===r.number;
     row.getCell(3).numFmt='dd/mm/yyyy'; row.getCell(3).alignment={horizontal:'center'}; row.getCell(4).alignment={horizontal:'center'};
     [5,6].forEach(c=>row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
@@ -2018,7 +2017,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-20';
+const BUILD = '2026-12-01-21';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
