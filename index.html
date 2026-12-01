@@ -1693,6 +1693,7 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
   const grupos = [['rec','REC — RECEITA (corretagem e comissão)','C6E0B4'], ['infra','INFRA — INFRAESTRUTURA (produção, insumos, materiais, publicidade, gestão comercial)','BDD7EE']]
     .map(([tp,titulo,cor]) => [tp, titulo, cor, list.filter(n => (tipoDe(n)==='rec'?'rec':'infra')===tp)]).filter(g => g[3].length);
   for(const [tp, titulo, cor, ls] of grupos){
+    if(subRows.length){ for(let k=0;k<2;k++) rotulos.add(ws.addRow([]).number); }   // espaço entre REC e INFRA
     const lr = ws.addRow([titulo]);
     ws.mergeCells(lr.number,1,lr.number,COLS);
     styleRow(lr,1,COLS,{fill:cor, bold:true, border:B});
@@ -2005,7 +2006,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-16';
+const BUILD = '2026-12-01-17';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
