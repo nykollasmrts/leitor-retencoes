@@ -429,7 +429,7 @@ function regTexto(T){
   T = String(T||'');
   if(/Microempreendedor Individual|\(MEI\)|Optante\s*-?\s*MEI/i.test(T)) return 'mei';
   if(/N[ãa]o\s+optante/i.test(T) || /Optante (?:pelo )?Simples(?: Nacional)?\s*[:\-]?\s*N[ãa]o\b/i.test(T)) return 'normal';
-  if(/ME\s*\/\s*EPP|Microempresa ou Empresa de Pequeno Porte|Optante (?:pelo )?Simples(?: Nacional)?\s*[:\-]?\s*Sim\b|Documento emitido por ME ou EPP optante/i.test(T)) return 'sn';
+  if(/ME\s*\/\s*EPP|Microempresa ou Empresa de Pequeno Porte|Optante\s*-\s*Microempresa|Simples Nacional na Data de Compet[êe]ncia\s*:?\s*Optante\b(?!\s*-?\s*(?:MEI|Microempreendedor))|Optante (?:pelo )?Simples(?: Nacional)?\s*[:\-]?\s*Sim\b|Documento emitido por ME ou EPP optante/i.test(T)) return 'sn';
   return '';
 }
 const pct100 = v => { const x = num(String(v||'').replace('%','').trim()); return x>0 && x<=1 ? x*100 : x; };
@@ -575,7 +575,7 @@ Regras de retenção:
 - tomador_cep: o CEP do endereço do TOMADOR (não do prestador).
 - tomador_endereco: logradouro, número e bairro do TOMADOR, como estão na nota.
 - obra_endereco: endereço da obra ou do local da prestação, se a nota trouxer ("" se não houver).
-- regime_prestador: "simples" se a nota indicar que o prestador é optante do Simples Nacional como ME/EPP; "mei" se for MEI (Microempreendedor Individual); "nao_optante" se indicar que não é optante; "" se a nota não informar.
+- regime_prestador: "simples" se a nota indicar que o prestador é optante do Simples Nacional como ME/EPP (ex.: no DANFSe, "Simples Nacional na Data de Competência: Optante - Microempresa ou Empresa de Pequeno Porte"); "mei" se for MEI (Microempreendedor Individual); "nao_optante" se indicar que não é optante; "" se a nota não informar.
 3) Confira: valor_servico − retenções ≈ valor_liquido (pode haver desconto). Se algo não fechar ou não estiver legível, explique em duvida, em português e em uma frase. Deixe duvida vazio se estiver tudo claro.
 Responda só com JSON neste formato:
 {"e_nota":true,"numero":"1273","data_emissao":"30/09/2026","prestador_nome":"","prestador_cnpj":"","tomador_nome":"","tomador_cnpj":"","valor_servico":0,"base_calculo":0,"aliquota_iss":5,"iss":0,"pis":0,"cofins":0,"csll":0,"irrf":0,"inss":0,"valor_liquido":0,"municipio_incidencia":"Caçapava","item_servico":"07.02","regime_prestador":"","descricao_servico":"","tomador_cep":"","tomador_endereco":"","obra_endereco":"","duvida":""}
