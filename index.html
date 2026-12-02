@@ -1672,7 +1672,7 @@ function renderTable(){
   // filtro por prefeitura (lista montada com as prefeituras das notas do mês ou da pesquisa)
   const fp = $('fPref'); let pref = fp ? fp.value : '';
   if(fp){
-    const g = {}; for(const n of base){ const k = munChave(n); const nm = (n.mun||'').trim() || 'Município não identificado'; const o = g[k] ||= {nome:nm, qt:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.qt++; }
+    const g = {}; for(const n of base){ const k = munChave(n); const nm = nomeMun(n) || 'Município não identificado'; const o = g[k] ||= {nome:nm, qt:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.qt++; }
     if(pref && !g[pref]) pref = '';
     fp.innerHTML = `<option value="">Todas as prefeituras (${Object.keys(g).length})</option>` + Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR')).map(([k,o])=>`<option value="${esc(k)}">${esc(o.nome)} · ${o.qt}</option>`).join('');
     fp.value = pref; fp.classList.toggle('on', !!pref);
@@ -1720,7 +1720,7 @@ function renderTable(){
       return v>0?`<td class="num" data-label="${l}"><span class="retv">${brl(v)}</span><span class="pct">${pct(v,n.valor)}</span></td>`:`<td class="num dash" data-label="${l}">—</td>`; }).join('');
     const liq = n.liq || (n.valor ? n.valor - TAXES.reduce((s,[k])=>s+(n.ret[k]||0),0) : 0);
     return `<tr>
-      <td class="nota"><b>${esc(n.num||'s/ nº')}</b>${n.mun?`<small class="pref">ISS para ${esc(n.mun)}</small>`:''}<small>${esc(fmtDate(n.date))} · ${esc(n.src)}${n.page?' pág. '+n.page:''}${n.kind!=='pdf'?' '+(({nfe:'NF-e',nacional:'NFS-e nacional',abrasf:'NFS-e municipal',paulistana:'NFS-e São Paulo',dsf:'NFS-e municipal',ipm:'NFS-e municipal'}[n.kind]||'')):''}</small><div class="tags">${tags}</div>${n.checks.map(c=>`<small class="aw">${esc(c)}</small>`).join('')}${(n.info||[]).map(c=>`<small class="ai">${esc(c)}</small>`).join('')}${n.fileObj && (n.checks.length || !hasRet(n)) ? `<button type="button" class="mini" data-dl="${n.id}">Baixar arquivo</button>` : ''}</td>
+      <td class="nota"><b>${esc(n.num||'s/ nº')}</b>${n.mun?`<small class="pref">ISS para ${esc(nomeMun(n))}</small>`:''}<small>${esc(fmtDate(n.date))} · ${esc(n.src)}${n.page?' pág. '+n.page:''}${n.kind!=='pdf'?' '+(({nfe:'NF-e',nacional:'NFS-e nacional',abrasf:'NFS-e municipal',paulistana:'NFS-e São Paulo',dsf:'NFS-e municipal',ipm:'NFS-e municipal'}[n.kind]||'')):''}</small><div class="tags">${tags}</div>${n.checks.map(c=>`<small class="aw">${esc(c)}</small>`).join('')}${(n.info||[]).map(c=>`<small class="ai">${esc(c)}</small>`).join('')}${n.fileObj && (n.checks.length || !hasRet(n)) ? `<button type="button" class="mini" data-dl="${n.id}">Baixar arquivo</button>` : ''}</td>
       <td class="party" data-label="Prestador"><span>${esc(n.prest||'—')}</span><small>${esc(fmtDoc(n.prestDoc))}</small></td>
       <td class="party" data-label="Tomador"><span>${esc(n.tom||'—')}</span><small>${esc(fmtDoc(n.tomDoc))}</small></td>
       <td class="num" data-label="Valor serviço">${brl(n.valor)}</td>${cells}<td class="num" data-label="Líquido">${liq?brl(liq):'—'}</td><td class="act"><button type="button" class="del" data-rean="${n.id}" title="Analisar esta nota de novo" aria-label="Analisar nota ${esc(n.num||'')} de novo">↻</button><button type="button" class="del" data-edit="${n.id}" title="Corrigir esta nota" aria-label="Corrigir nota ${esc(n.num||'')}">✎</button><button type="button" class="del" data-del="${n.id}" title="Excluir esta nota" aria-label="Excluir nota ${esc(n.num||'')}">×</button></td></tr>${editId===n.id?editorRow(n):''}`;
@@ -1766,7 +1766,7 @@ function renderPainel(){
   // agrupa por prefeitura
   const g = {};
   for(const n of list){
-    const nm = (n.mun||'').trim() || 'Não identificada'; const k = norm(nm);
+    const nm = nomeMun(n) || 'Não identificada'; const k = munChave(n);
     const r = g[k] ||= {name:nm, notas:0, nums:[], valor:0, ret:{iss:0,pis:0,cofins:0,csll:0,irrf:0,inss:0}};
     r.nums.push(String(n.num||'s/ nº'));
     if(/[À-ú]/.test(nm)) r.name = nm;
@@ -1990,7 +1990,7 @@ function situacaoNota(n){
 const relacaoOrdem = list => [...list].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true}));
 const REL_RET = [['iss','ISS'],['pis','PIS'],['cofins','COFINS'],['csll','CSLL'],['irrf','IRRF'],['inss','INSS']];
 const retTotal = n => REL_RET.reduce((t,[k])=>t+(n.ret[k]||0),0);
-const relacaoLinha = n => ({mun:(n.mun||'').trim(), nf:n.num||'', rem:n.prest||fmtDoc(n.prestDoc)||'', em:fmtDate(n.date), val:n.valor||0, tom:n.tom||fmtDoc(n.tomDoc)||'', end:endTomador(n)});
+const relacaoLinha = n => ({mun:nomeMun(n), nf:n.num||'', rem:n.prest||fmtDoc(n.prestDoc)||'', em:fmtDate(n.date), val:n.valor||0, tom:n.tom||fmtDoc(n.tomDoc)||'', end:endTomador(n)});
 const endTomador = n => [String(n.tomEnd||'').trim(), n.tomCep ? 'CEP '+String(n.tomCep).replace(/\D/g,'').replace(/(\d{5})(\d{3})/,'$1-$2') : ''].filter(Boolean).join(' – ');
 function renderRelacao(){
   if(abaAtual!=='relacao') return;
@@ -2013,7 +2013,7 @@ function sheetTodas(wb, list){
   for(let c=1;c<=head.length;c++){ const cell = r.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:11}; cell.alignment = {horizontal:'center', vertical:'middle'}; cell.border = B; }
   const sorted = relacaoOrdem(list);
   for(const n of sorted){
-    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), (n.mun||'').trim(), toDate(n.date), n.valor||0,
+    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), endTomador(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, n.prest||fmtDoc(n.prestDoc), nomeMun(n), toDate(n.date), n.valor||0,
       ...REL_RET.map(([k])=>n.ret[k]||0), null, TIPO_NOME[tipoDe(n)]]);
     const cT = 8 + REL_RET.length;
     r.getCell(cT).value = {formula:`SUM(${String.fromCharCode(72)}${r.number}:${String.fromCharCode(71+REL_RET.length)}${r.number})`, result:+retTotal(n).toFixed(2)};
@@ -2043,7 +2043,7 @@ function abaClassificacao(wb, list){
   const ord = [...list].sort((a,b)=>(tipoDe(a)==='rec'?0:1)-(tipoDe(b)==='rec'?0:1) || (a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0)));
   for(const n of ord){
     const t = tipoMotivo(n);
-    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), (n.mun||'').trim(), isNaN(+n.num)||!n.num?(n.num||''):+n.num, toDate(n.date), n.prest||fmtDoc(n.prestDoc), fmtItem(n.item)||'—', String(n.desc||'').replace(/\s+/g,' ').trim().slice(0,500)||'—', n.valor||0, TIPO_NOME[t.tipo], t.motivo]);
+    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), nomeMun(n), isNaN(+n.num)||!n.num?(n.num||''):+n.num, toDate(n.date), n.prest||fmtDoc(n.prestDoc), fmtItem(n.item)||'—', String(n.desc||'').replace(/\s+/g,' ').trim().slice(0,500)||'—', n.valor||0, TIPO_NOME[t.tipo], t.motivo]);
     styleRow(r,1,head.length,{border:B, fill: t.tipo==='rec' ? 'E2EFDA' : 'DDEBF7'});
     r.getCell(4).numFmt = 'dd/mm/yyyy'; r.getCell(8).numFmt = '#,##0.00';
     r.getCell(9).font = {bold:true, name:'Calibri', size:11, color:{argb: t.tipo==='rec' ? 'FF2F6B2A' : 'FF1F4E79'}};
@@ -2057,12 +2057,16 @@ function centralizar(wb){
 }
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2,'0')+'h'+String(d.getMinutes()).padStart(2,'0'); };
 /* escolha das prefeituras antes de gerar a planilha */
-const munChave = n => norm(((n.mun||'').trim().replace(/\s*[-\/]\s*[A-Z]{2}$/,'')) || 'Município não identificado');   // "Goiânia - GO" = "Goiânia"
+/* prefeitura padronizada: "GOIÂNIA - GO", "Goiânia/GO" e "Goiânia" viram a mesma "Goiânia" (na tela, nos filtros e nos relatórios) */
+const nomeMun = n => { let m = String((n && n.mun) || '').trim().replace(/\s*[-\/]\s*[A-Z]{2}$/,'').replace(/\s+/g,' ');
+  if(m && m === m.toUpperCase()) m = m.toLowerCase().replace(/(^|\s)(\S)/g, (x,a,b)=>a+b.toUpperCase()).replace(/\b(De|Do|Da|Dos|Das)\b/g, w=>w.toLowerCase());
+  return m; };
+const munChave = n => norm(nomeMun(n)) || norm('Município não identificado');
 function abrirEscolhaPrefeituras(){
   const list = monthNotes().filter(hasRet);
   if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
   const g = {};
-  for(const n of list){ const k = munChave(n); const nm = (n.mun||'').trim() || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TAXES.reduce((t,[x])=>t+(n.ret[x]||0),0); }
+  for(const n of list){ const k = munChave(n); const nm = nomeMun(n) || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TAXES.reduce((t,[x])=>t+(n.ret[x]||0),0); }
   const itens = Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
   const dlg = $('dlgPref');
   const gc = {};
@@ -2090,7 +2094,7 @@ async function makeXlsx(escolhidas, clientesSel){
     const COLS = 7 + RET.length*2, R0 = 7 + RET.length, L = i => String.fromCharCode(64+i);
     // padrão: um bloco por prefeitura; dentro dele as notas ficam agrupadas por empresa tomadora, com 2 linhas entre uma empresa e outra
     const groups = {}, names = {};
-    for(const n of notas){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
+    for(const n of notas){ const nm = nomeMun(n) || 'Município não identificado'; const k = munChave(n); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
     for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
       blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET);
     }
@@ -2328,7 +2332,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-14';
+const BUILD = '2026-12-02-15';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
