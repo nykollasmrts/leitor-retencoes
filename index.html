@@ -1888,7 +1888,6 @@ async function makeXlsx(escolhidas, clientesSel){
       for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
         (blockISS(ws, names[k], groups[k].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET));
       }
-      ws.addRow([]);
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
@@ -2122,7 +2121,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-2';
+const BUILD = '2026-12-02-3';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
