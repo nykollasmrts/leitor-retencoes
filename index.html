@@ -1471,6 +1471,7 @@ function analisar(n){
   if(!nr || nr.length > 15) falta.push('número');
   const d = toDate(n.date); if(!(d instanceof Date) || isNaN(d)) falta.push('data de emissão');
   if(!V) falta.push('valor do serviço');
+  if(n.prestDoc && so(n.prestDoc) === so(n.tomDoc)) warn.push('CNPJ do prestador igual ao do tomador: um dos dois foi lido errado. Confira no ✎');
   if(falta.length) warn.push('Faltou ler: '+falta.join(', ')+'. Corrija no ✎ para a nota entrar certa na planilha');
   // 2) consistência dos valores
   if(V && totRet > V) warn.push('Retenções maiores que o valor da nota: leitura errada, confira os valores');
@@ -2041,7 +2042,7 @@ function centralizar(wb){
 }
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2,'0')+'h'+String(d.getMinutes()).padStart(2,'0'); };
 /* escolha das prefeituras antes de gerar a planilha */
-const munChave = n => norm((n.mun||'').trim() || 'Município não identificado');
+const munChave = n => norm(((n.mun||'').trim().replace(/\s*[-\/]\s*[A-Z]{2}$/,'')) || 'Município não identificado');   // "Goiânia - GO" = "Goiânia"
 function abrirEscolhaPrefeituras(){
   const list = monthNotes().filter(hasRet);
   if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
@@ -2312,7 +2313,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-12';
+const BUILD = '2026-12-02-13';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
