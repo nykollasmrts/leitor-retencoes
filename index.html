@@ -407,8 +407,8 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
   <p class="nsub">Prefeituras:</p>
   <label class="prefi todas"><input type="checkbox" id="prefTodas" checked><span>Todas as prefeituras</span></label>
   <div id="prefLista" class="preflista"></div>
-  <p class="nsub" style="margin:4px 0 0">Clientes (empresa tomadora):</p>
-  <label class="prefi todas"><input type="checkbox" id="cliTodas" checked><span>Todos os clientes</span></label>
+  <p class="nsub" style="margin:4px 0 0">Empresas do grupo (tomadora):</p>
+  <label class="prefi todas"><input type="checkbox" id="cliTodas" checked><span>Todas as empresas</span></label>
   <div id="cliLista" class="preflista"></div>
   <div class="eact"><button type="button" class="primary" id="prefGerar">Gerar planilha</button><button type="button" id="prefCancelar">Cancelar</button></div>
 </dialog>
@@ -1874,33 +1874,21 @@ async function makeXlsx(escolhidas, clientesSel){
     const ws = wb.addWorksheet(nome, {views:[{showGridLines:false}]});
     ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
     const COLS = 7 + RET.length*2, R0 = 7 + RET.length, L = i => String.fromCharCode(64+i);
-    // separação por cliente (empresa tomadora): cada cliente é um bloco com as suas prefeituras e o total do cliente
+    // separação por empresa do grupo (tomadora): cada empresa é um bloco com as suas prefeituras, sem total geral da empresa
     const clientes = {};
     for(const n of notas){ const k = cliKey(n); const c = clientes[k] ||= {nome:'', doc:n.tomDoc, notas:[]}; if((n.tom||'').length > c.nome.length) c.nome = n.tom; c.notas.push(n); }
     const ordemCli = Object.values(clientes).sort((a,b)=>(a.nome||fmtDoc(a.doc)).localeCompare(b.nome||fmtDoc(b.doc),'pt-BR'));
     for(const cli of ordemCli){
-      const tr = ws.addRow(['CLIENTE: ' + (cli.nome || 'Tomador não identificado').toUpperCase() + (cli.doc ? '  ·  CNPJ ' + fmtDoc(cli.doc) : '')]);
+      const tr = ws.addRow(['EMPRESA: ' + (cli.nome || 'Tomador não identificado').toUpperCase() + (cli.doc ? '  ·  CNPJ ' + fmtDoc(cli.doc) : '')]);
       ws.mergeCells(tr.number,1,tr.number,COLS); tr.height = 22;
       for(let c=1;c<=COLS;c++){ const cell = tr.getCell(c); cell.fill = FILL('404040'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:12}; cell.alignment = {horizontal:'center', vertical:'middle'}; }
       ws.addRow([]);
       const groups = {}, names = {};
       for(const n of cli.notas){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
-      const totais = [];
       for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
-        totais.push(blockISS(ws, names[k], groups[k].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET));
+        (blockISS(ws, names[k], groups[k].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET));
       }
-      // total do cliente = soma dos totais das prefeituras dele
-      const sumOf = f => +cli.notas.reduce((t,n)=>t+(f(n)||0),0).toFixed(2);
-      const soma = c => totais.map(x => L(c)+x).join('+');
-      const tot = ['TOTAL DO CLIENTE','','','',{formula:soma(5), result:sumOf(n=>n.valor)},{formula:soma(6), result:sumOf(n=>n.base||n.valor)}];
-      RET.forEach(()=>tot.push(''));
-      RET.forEach(([k],i)=>tot.push({formula:soma(R0+i), result:sumOf(n=>n.ret[k])}));
-      tot.push({formula:soma(COLS), result:sumOf(n=>RET.reduce((t,[k])=>t+(n.ret[k]||0),0))});
-      const r = ws.addRow(tot);
-      styleRow(r,1,COLS,{fill:'D9D9D9',bold:true,border:{top:{style:'medium', color:{argb:'FF404040'}},bottom:{style:'medium', color:{argb:'FF404040'}},left:thin,right:thin}});
-      [5,6].forEach(c=>r.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
-      for(let c=R0;c<=COLS;c++) r.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"';
-      ws.addRow([]); ws.addRow([]); ws.addRow([]);
+      ws.addRow([]);
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
@@ -1925,7 +1913,7 @@ $('prefGerar').addEventListener('click', () => {
   const sel = new Set([...$('prefLista').querySelectorAll('input:checked')].map(c=>c.value));
   const cli = new Set([...$('cliLista').querySelectorAll('input:checked')].map(c=>c.value));
   if(!sel.size){ toast('Escolha pelo menos uma prefeitura.'); return; }
-  if(!cli.size){ toast('Escolha pelo menos um cliente.'); return; }
+  if(!cli.size){ toast('Escolha pelo menos uma empresa.'); return; }
   $('dlgPref').close(); makeXlsx(sel, cli);
 });
 async function makeRelacaoXlsx(){
@@ -2134,7 +2122,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-1';
+const BUILD = '2026-12-02-2';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
