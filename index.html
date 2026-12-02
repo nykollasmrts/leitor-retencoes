@@ -1749,7 +1749,7 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
     let tomAnt = null;
     for(const n of ls){
       const tk = cliKey(n);
-      if(tomAnt !== null && tk !== tomAnt){ for(let k=0;k<2;k++) rotulos.add(ws.addRow([]).number); }   // 2 linhas entre empresas tomadoras
+      if(tomAnt !== null && tk !== tomAnt) rotulos.add(ws.addRow([]).number);   // 1 linha entre empresas tomadoras
       tomAnt = tk;
       r = ws.addRow([n.tom||fmtDoc(n.tomDoc), n.prest||fmtDoc(n.prestDoc), toDate(n.date), isNaN(+n.num)||!n.num?n.num:+n.num, n.valor||0, n.base||n.valor||0,
         ...RET.map(([k])=>rate(n,k)), ...RET.map(([k])=>n.ret[k]||0), null]);
@@ -2116,7 +2116,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-4';
+const BUILD = '2026-12-02-5';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
