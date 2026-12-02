@@ -447,13 +447,27 @@ const munName = c => { c = String(c||'').trim(); return MUN[c] || (c ? (/^\d+$/.
 /* tipo da nota para os relatórios: REC (receita: corretagem e comissão) ou INFRA (infraestrutura: tudo que é usado na produção — insumos, materiais, obra, propaganda e publicidade, gestão comercial…) */
 const TIPO_NOME = {infra:'INFRA', rec:'REC'};
 const REC_RE = /corretag|comiss[aã]o|comissionamento|intermedia[cç][aã]o (?:imobili|de (?:venda|im[oó]ve|lote|unidade))|agenciamento imobili|honor[aá]rios? de (?:venda|intermedia)|premia[cç][aã]o (?:de|por) venda/i;
-function tipoAuto(n){
+const tipoAuto = n => tipoMotivo(n).tipo;
+/* classifica e explica o porquê (vai para a aba de classificação do relatório) */
+function tipoMotivo(n){
+  if(n.tipo) return {tipo:n.tipo, motivo:'Definido à mão no ✎ (Tipo para relatórios).'};
   const item = String(n.item||'').replace(/\D/g,'');
-  if(/^0?1005/.test(item) || /^0?1009/.test(item)) return 'rec';          // 10.05 corretagem/intermediação · 10.09 representação comercial (comissão)
-  if(REC_RE.test(String(n.desc||''))) return 'rec';
-  if(/\bcorretor|corretora de im[oó]veis|imobili[aá]ria\b|negocios imobiliarios/i.test(String(n.prest||''))) return 'rec';
-  return 'infra';
+  if(itemDigitos(item).startsWith('1005')) return {tipo:'rec', motivo:'Código de tributação 10.05: agenciamento, corretagem ou intermediação de bens imóveis (comissão de venda).'};
+  if(itemDigitos(item).startsWith('1009')) return {tipo:'rec', motivo:'Código de tributação 10.09: representação comercial (comissão).'};
+  const d = String(n.desc||''); const m = d.match(REC_RE);
+  if(m) return {tipo:'rec', motivo:`A descrição do serviço fala em "${m[0]}" (corretagem/comissão).`};
+  const p = String(n.prest||'').match(/\bcorretor\w*|corretora de im[oó]veis|imobili[aá]ria\b|negocios imobiliarios/i);
+  if(p) return {tipo:'rec', motivo:`O prestador é do ramo imobiliário ("${p[0]}"), típico de corretagem/comissão.`};
+  if(n.kind==='nfe') return {tipo:'infra', motivo:'NF-e de mercadoria: compra de material/insumo para a produção.'};
+  const ITENS = {'07':'construção civil / obra','17':'apoio técnico, administrativo, publicidade e propaganda','10':'agenciamento/intermediação (não imobiliária)','14':'manutenção e reparo','11':'guarda, vigilância e conservação','16':'transporte','12':'eventos','08':'educação/treinamento','01':'informática','25':'outros serviços'};
+  const g = itemGrupo(item);
+  if(g && ITENS[g]) return {tipo:'infra', motivo:`Código de tributação ${fmtItem(item)} (${ITENS[g]}): serviço usado na produção, sem sinal de corretagem ou comissão.`};
+  return {tipo:'infra', motivo:item ? `Código de tributação ${fmtItem(item)} e descrição sem corretagem ou comissão: considerado infraestrutura.` : 'Sem código de tributação lido e sem corretagem ou comissão na descrição: considerado infraestrutura. Confira.'};
 }
+/* código de tributação sempre com 6 dígitos (grupo.subitem.desdobro): 70201 → 07.02.01, 0702 → 07.02 */
+const itemDigitos = it => { let d = String(it||'').replace(/\D/g,''); if(d.length===3 || d.length===5) d = '0'+d; return d; };
+const itemGrupo = it => { const d = itemDigitos(it); return d.length >= 4 ? d.slice(0,2) : ''; };
+const fmtItem = it => { const d = itemDigitos(it); return d.length>=6 ? d.slice(0,2)+'.'+d.slice(2,4)+'.'+d.slice(4,6) : d.length===4 ? d.slice(0,2)+'.'+d.slice(2) : (it||''); };
 const tipoDe = n => n.tipo || tipoAuto(n);
 const REG_NOME = {sn:'Simples Nacional', mei:'MEI', normal:'Não optante do Simples', '':'Regime não informado'};
 function regXml(m, kind){
@@ -1841,9 +1855,28 @@ function sheetTodas(wb, list){
     return;
   }
 }
+/* aba com o porquê de cada nota ser INFRA ou REC, com o código de tributação */
+function abaClassificacao(wb, list){
+  const ws = wb.addWorksheet('Classificação INFRA-REC', {views:[{state:'frozen', ySplit:1, showGridLines:false}]});
+  const head = ['EMPRESA (TOMADOR)','PREFEITURA','NF','EMISSÃO','PRESTADOR','CÓDIGO DE TRIBUTAÇÃO','DESCRIÇÃO DO SERVIÇO','VALOR NF','TIPO','POR QUE'];
+  ws.columns = [{width:34},{width:20},{width:9},{width:12},{width:34},{width:14},{width:50},{width:14},{width:9},{width:70}];
+  const B = {top:thin,bottom:thin,left:thin,right:thin};
+  let r = ws.addRow(head);
+  for(let c=1;c<=head.length;c++){ const cell = r.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:11}; cell.border = B; }
+  const ord = [...list].sort((a,b)=>(tipoDe(a)==='rec'?0:1)-(tipoDe(b)==='rec'?0:1) || (a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0)));
+  for(const n of ord){
+    const t = tipoMotivo(n);
+    r = ws.addRow([n.tom||fmtDoc(n.tomDoc), (n.mun||'').trim(), isNaN(+n.num)||!n.num?(n.num||''):+n.num, toDate(n.date), n.prest||fmtDoc(n.prestDoc), fmtItem(n.item)||'—', String(n.desc||'').replace(/\s+/g,' ').trim().slice(0,500)||'—', n.valor||0, TIPO_NOME[t.tipo], t.motivo]);
+    styleRow(r,1,head.length,{border:B, fill: t.tipo==='rec' ? 'E2EFDA' : 'DDEBF7'});
+    r.getCell(4).numFmt = 'dd/mm/yyyy'; r.getCell(8).numFmt = '#,##0.00';
+    r.getCell(9).font = {bold:true, name:'Calibri', size:11, color:{argb: t.tipo==='rec' ? 'FF2F6B2A' : 'FF1F4E79'}};
+    for(const c of [7,10]) r.getCell(c).alignment = {wrapText:true, vertical:'middle', horizontal:'left'};
+  }
+  if(r.number > 1) ws.autoFilter = {from:{row:1,column:1}, to:{row:r.number,column:head.length}};
+}
 /* deixa todas as células das planilhas centralizadas (na horizontal e na vertical) */
 function centralizar(wb){
-  wb.eachSheet(ws => ws.eachRow({includeEmpty:true}, row => row.eachCell({includeEmpty:true}, cell => { cell.alignment = {...(cell.alignment||{}), horizontal:'center', vertical:'middle'}; })));
+  wb.eachSheet(ws => ws.eachRow({includeEmpty:true}, row => row.eachCell({includeEmpty:true}, cell => { const w = cell.alignment && cell.alignment.wrapText; cell.alignment = {...(cell.alignment||{}), horizontal: w ? 'left' : 'center', vertical:'middle'}; })));
 }
 const hhmm = () => { const d = new Date(); return String(d.getHours()).padStart(2,'0')+'h'+String(d.getMinutes()).padStart(2,'0'); };
 /* escolha das prefeituras antes de gerar a planilha */
@@ -1886,6 +1919,7 @@ async function makeXlsx(escolhidas, clientesSel){
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
+    abaClassificacao(wb, list);
     const comIss = list.filter(n => (n.ret.iss||0) > 0);
     if(comIss.length) abaRetencoes('Retenções-ISS', comIss, [['iss','ISS']]);
     centralizar(wb);
@@ -2116,7 +2150,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-5';
+const BUILD = '2026-12-02-6';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
