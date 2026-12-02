@@ -867,7 +867,8 @@ async function reanalisar(lista){
   const alvo = lista || monthNotes(); let mud = 0, semFonte = 0;
   // notas sem texto guardado: lê de novo o arquivo original (guardado na nota ou enviado nesta sessão)
   for(const n of alvo){
-    if(n.editada || (n.fonte && !n.arq)) continue;
+    if(n.editada || (n.fonte && !n.arq && !n.arqRemoto)) continue;
+    if(!n.arq && n.arqRemoto && store.kind==='sb'){ try{ n.arq = await sb.arquivo(n.uid); }catch(e){} }
     const f = n.fileObj || arqParaFile(n.arq); if(!f) continue;
     try{
       progress(`Lendo de novo ${f.name}…`);
@@ -894,7 +895,7 @@ async function reanalisar(lista){
     n.checks = [...new Set([...(n.checks||[]).filter(c => !/^Faltou ler|^Valor líquido|^Retenções|^ISS retido|^Obra \(07\.02\)|^INSS acima|^Prestador do Simples|^Prestador MEI|^ISS retido a .*abaixo/.test(c)), ...a.warn])];
     n.info = [...new Set([...(n.info||[]).filter(c => !/^PIS\/COFINS\/CSLL de|^IRRF de|^Alíquota diferente|^Regras aplicadas|^Regime do prestador|^INSS retido de prestador/.test(c)), ...a.info])];
     n.analisada = true;
-    if(n.arq && !(n.checks||[]).length) delete n.arq;   // resolvida: não precisa mais do arquivo
+    if((n.arq || n.arqRemoto) && !(n.checks||[]).length){ delete n.arq; delete n.arqRemoto; }   // resolvida: não precisa mais do arquivo
     if(JSON.stringify([CAMPOS.map(k=>n[k]), n.ret, n.checks, n.info]) !== antes) mud++;
   }
   refreshMonths(); render(); persist();
@@ -1272,6 +1273,10 @@ const SB_URL = 'https://oyqqoiyqjorcsnraoywk.supabase.co';
 const SB_KEY = 'sb_publishable_Y0vEdjylrG8ftF9MwU_L6A_udnOKGAv';
 const novoUid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x'?r:(r&3|8)).toString(16); });
 const estavel = v => v && typeof v==='object' ? (Array.isArray(v) ? '['+v.map(estavel).join(',')+']' : '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+estavel(v[k])).join(',')+'}') : JSON.stringify(v);
+/* assinatura rápida de uma nota: os campos leves por inteiro; texto guardado (fonte) e arquivo (arq) só pelo tamanho.
+   Antes a nota inteira (com milhares de posições de palavras) era transformada em texto a cada mudança, o que travava a tela. */
+const assinatura = o => { if(!o) return ''; const {fonte, arq, ...resto} = o;
+  return estavel(resto) + '|' + (fonte ? [fonte.t, (fonte.T||'').length, (fonte.it||[]).length, (fonte.x||'').length].join(':') : '') + '|' + (arq && arq.b64 ? arq.b64.length : ''); };
 const sb = {
   cli: null, email: '', admin: false, synced: new Map(), canal: null, avisoT: null,
   pronto(){ return !!this.cli; },
@@ -1280,20 +1285,25 @@ const sb = {
     return this.cli;
   },
   async sessao(){ const {data} = await this.cli.auth.getSession(); return data.session; },
+  arqSync: new Map(),   // uid -> tamanho do arquivo guardado na tabela notas_arquivos
   async carregar(){
-    const out = []; this.synced.clear();
+    const out = []; this.synced.clear(); this.arqSync.clear();
     for(let from=0;;from+=500){
       const {data, error} = await this.cli.from('notas').select('id,dados').order('id').range(from, from+499);
       if(error) throw error;
-      for(const r of data){ const o = {...r.dados, uid:r.id}; this.synced.set(r.id, estavel(o)); out.push(o); }
+      for(const r of data){ const o = {...r.dados, uid:r.id}; delete o.arq; this.synced.set(r.id, assinatura(o)); out.push(o); }
       if(data.length < 500) break;
     }
+    // os arquivos originais (pesados) ficam em outra tabela: aqui só se sabe quais notas têm um
+    try{ const {data} = await this.cli.from('notas_arquivos').select('id'); const tem = new Set((data||[]).map(r=>r.id)); for(const o of out) if(tem.has(o.uid)){ o.arqRemoto = true; this.arqSync.set(o.uid, -1); } }catch(e){}
     return out;
   },
+  async arquivo(uid){ const {data, error} = await this.cli.from('notas_arquivos').select('arquivo').eq('id', uid).maybeSingle(); if(error) throw error; return data ? data.arquivo : null; },
   async salvar(all){
-    const cur = new Map(); for(const n of all){ n.uid ||= novoUid(); cur.set(n.uid, pack(n)); }
+    const cur = new Map(), arqs = new Map();
+    for(const n of all){ n.uid ||= novoUid(); const o = pack(n); delete o.arq; cur.set(n.uid, o); arqs.set(n.uid, n); }
     const up = [];
-    for(const [uid,o] of cur){ const s = estavel(o); if(this.synced.get(uid)!==s) up.push({row:{id:uid, mes:monthOf(o), dados:o}, s}); }
+    for(const [uid,o] of cur){ const s = assinatura(o); if(this.synced.get(uid)!==s) up.push({row:{id:uid, mes:monthOf(o), dados:o}, s}); }
     const del = [...this.synced.keys()].filter(u => !cur.has(u));
     for(let i=0;i<up.length;i+=25){
       const lote = up.slice(i,i+25);
@@ -1301,6 +1311,12 @@ const sb = {
       for(const x of lote) this.synced.set(x.row.id, x.s);
       const {error} = await this.cli.from('notas').upsert(lote.map(x=>x.row));
       if(error){ for(const [id,s] of antes) s===undefined ? this.synced.delete(id) : this.synced.set(id, s); throw error; }
+    }
+    // arquivo original: só sobe quando é novo; sai da base quando a nota deixa de ter erro
+    for(const [uid, n] of arqs){
+      const tam = n.arq && n.arq.b64 ? n.arq.b64.length : 0, antes = this.arqSync.get(uid) || 0;
+      if(tam && tam !== antes){ const {error} = await this.cli.from('notas_arquivos').upsert({id:uid, arquivo:n.arq}); if(!error){ this.arqSync.set(uid, tam); n.arqRemoto = true; } }
+      else if(!tam && antes && !n.arqRemoto){ const {error} = await this.cli.from('notas_arquivos').delete().eq('id', uid); if(!error) this.arqSync.delete(uid); }
     }
     for(let i=0;i<del.length;i+=100){
       const lote = del.slice(i,i+100);
@@ -1323,11 +1339,12 @@ const sb = {
       const antes = notes.length; notes = notes.filter(n => n.uid!==uid);
       if(notes.length===antes) return;
     } else {
-      const r = p.new; const o = {...r.dados, uid:r.id}; const s = estavel(o);
+      const r = p.new; const o = {...r.dados, uid:r.id}; const s = assinatura(o);
       if(this.synced.get(r.id)===s) return;   // é a nossa própria gravação voltando
       this.synced.set(r.id, s);
       const i = notes.findIndex(n => n.uid===r.id);
-      if(i>=0){ const velha = notes[i]; notes[i] = Object.assign(o, {id:velha.id, fileObj:velha.fileObj}); }
+      delete o.arq;
+      if(i>=0){ const velha = notes[i]; notes[i] = Object.assign(o, {id:velha.id, fileObj:velha.fileObj, arq:velha.arq, arqRemoto:velha.arqRemoto}); }
       else { o.id = ++noteSeq; o.checks ||= []; o.ret ||= {}; notes.push(o); }
     }
     refreshMonths(); render();
@@ -2295,7 +2312,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-10';
+const BUILD = '2026-12-02-12';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
