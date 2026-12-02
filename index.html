@@ -665,13 +665,12 @@ function pageToBlob(page, maxSide=1700, type='image/jpeg', nitido=false){
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0,0,c.width,c.height);
   return page.render({canvasContext:ctx, viewport:vp}).promise.then(()=>{ if(nitido) realcar(ctx, c.width, c.height); return new Promise(res=>c.toBlob(res,type,0.95)); });
 }
-/* para o OCR: tons de cinza com contraste forte (texto preto, fundo branco), o que reduz letra trocada */
+/* para o OCR: só tons de cinza (o contraste forte apagava letra fraca em nota escaneada de baixa qualidade) */
 function realcar(ctx, w, h){
   try{
     const img = ctx.getImageData(0, 0, w, h), d = img.data;
     for(let i=0;i<d.length;i+=4){
       let g = 0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2];
-      g = g < 110 ? 0 : g > 200 ? 255 : (g - 110) * 255 / 90;
       d[i] = d[i+1] = d[i+2] = g;
     }
     ctx.putImageData(img, 0, 0);
@@ -825,7 +824,7 @@ function parsePdfText(T, fileName, src){
 /* DANFSe padrão nacional: lê o valor que fica logo abaixo de cada rótulo, pela posição na página */
 const norm = t => t.normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
 function below(items, label, nth=0, exact=false){
-  const match = it => label instanceof RegExp ? label.test(it.n) : exact ? it.n===label : it.n.startsWith(label);
+  const match = typeof label === 'function' ? label : it => label instanceof RegExp ? label.test(it.n) : exact ? it.n===label : it.n.startsWith(label);
   const L = items.filter(match).sort((a,b)=>b.y-a.y||a.x-b.x)[nth];
   if(!L) return null;
   const cand = items.filter(it => it!==L && it.y < L.y-1 && L.y-it.y < Math.max(L.h*2.6, 16) && it.x >= L.x-6 && it.x < L.x+Math.max(L.w,90))
@@ -989,7 +988,7 @@ function parseDanfse(items, fileName){
   n.prestDoc = below(items,DOC,0)||''; n.tomDoc = below(items,DOC,1)||'';
   const NOME = /^NOME \/ NOME EMPRESARIAL/;
   n.prest = below(items,NOME,0)||''; n.tom = below(items,NOME,1)||'';
-  n.item = (B(/^COD(IGO)?\.? (DE )?TRIBUTACAO NACIONAL/)||'').split('/')[0].replace(/[^\d.]/g,'');
+  { const v = B(/^COD(IGO)?\.? (DE )?TRIBUTACAO NACIONAL/) || B(/^(DE )?TRIBUTACAO NACIONAL/) || ''; const m = v.match(/\d{1,2}\.\d{2}(?:\.\d{2})?|\d{6}/); n.item = m ? m[0] : v.split('/')[0].replace(/[^\d.]/g,''); }
   n.desc = B(/^DESCRICAO DO SERVICO/) || '';
   n.tomCep = ((below(items,/^CODIGO IBGE \/ CEP|^CEP$/,1)||'').match(/\d{5}-?\d{3}/)||[''])[0];
   n.tomEnd = (below(items,/^ENDERECO$/,1)||'').replace(/\.{3}$/,'').trim();
@@ -997,12 +996,13 @@ function parseDanfse(items, fileName){
   n.base = M(/^BC ISSQN/, /^BASE DE CALCULO DO ISSQN/);
   n.valor = M(/^VALOR DO SERVICO/, /^VALOR DA OPERACAO/, /^VALOR TOTAL DA NFS-?E$/) || n.base;
   if(!n.base) n.base = n.valor;
-  n.aliq = pct100(B(/^ALIQUOTA APLICADA/));
+  n.aliq = pct100(B(/^ALIQUOTA APLICADA/) || B(/^ALIQUOTA$/));
   n.liq = M(/^VALOR LIQUIDO DA NFS-?E$/, /^VALOR LIQUIDO DA NFS-?E/, /^VALOR LIQUIDO/);
   // ISS: só é retido quando a nota diz "Retido pelo Tomador/Intermediário"
   const retIss = norm(B(/^RETENCAO DO ISS/)||'');
   const vIss = M(/^ISSQN APURADO/, /^VALOR DO ISSQN/, /^ISSQN RETIDO/);
-  n.ret.iss = (/RETIDO/.test(retIss) && !/NAO RETIDO/.test(retIss)) ? vIss : 0;
+  // v1: "Retido pelo Tomador/Intermediário" · v2: "Sim"
+  n.ret.iss = ((/RETIDO/.test(retIss) && !/NAO RETIDO/.test(retIss)) || /^S(IM)?\b/.test(retIss)) ? vIss : 0;
   n.ret.irrf = moneyOf(B(/^IRRF$/)) || moneyOf(B(/^IRRF\b(?!.*APURA)/));
   n.ret.inss = M(/^CONTRIBUICAO PREVIDENCIARIA( ?- ?RETIDA)?$/, /^CONTRIBUICAO PREVIDENCIARIA ?- ?RETIDA/);
   // "PIS/COFINS - Débito Apuração Própria" não é retenção. PIS+COFINS+CSLL retidos vêm somados em "Contribuições Sociais - Retidas"
@@ -1019,6 +1019,8 @@ function parseDanfse(items, fileName){
   let lido = TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0);
   // INSS não lido pelo rótulo (comum em nota escaneada): se a diferença para o total da nota for exatamente um valor que aparece
   // logo abaixo de "Contribuição Previdenciária", é o INSS retido
+  // ISS com "Retenção do ISSQN" ilegível: se o total de retenções da nota é exatamente o ISSQN apurado, ele foi retido
+  if(totNota && !n.ret.iss && vIss && Math.abs(totNota - lido - vIss) <= 0.01){ n.ret.iss = vIss; lido += vIss; }
   if(totNota && !n.ret.inss && totNota - lido > 0.05){
     const dif = +(totNota - lido).toFixed(2);
     const lbl = items.filter(it => /PREVIDENCI/.test(it.n));
@@ -1041,7 +1043,7 @@ async function ocr(blob){
 }
 /* rótulos do DANFSe: um texto do OCR parecido com um deles (até ~20% de letras diferentes) passa a valer como o rótulo certo */
 const ROTULOS = ['NUMERO DA NFS-E','COMPETENCIA DA NFS-E','DATA E HORA DA EMISSAO DA NFS-E','EMISSAO DA NFS-E','CNPJ / CPF / NIF','NOME / NOME EMPRESARIAL',
-  'CODIGO DE TRIBUTACAO NACIONAL / MUNICIPAL','MUNICIPIO / SIGLA UF / PAIS DE INCIDENCIA DO ISSQN','BC ISSQN','ALIQUOTA APLICADA','RETENCAO DO ISSQN','ISSQN APURADO',
+  'CODIGO DE TRIBUTACAO NACIONAL / MUNICIPAL','CODIGO DE TRIBUTACAO NACIONAL /','MUNICIPIO / SIGLA UF / PAIS DE INCIDENCIA DO ISSQN','BC ISSQN','ALIQUOTA APLICADA','RETENCAO DO ISSQN','ISSQN APURADO',
   'IRRF','CONTRIBUICAO PREVIDENCIARIA - RETIDA','CONTRIBUICOES SOCIAIS - RETIDAS','DESCRICAO CONTRIB. SOCIAIS - RETIDAS','PIS - DEBITO APURACAO PROPRIA','COFINS - DEBITO APURACAO PROPRIA',
   'VALOR TOTAL DA NFS-E','VALOR DA OPERACAO / SERVICO','VALOR LIQUIDO DA NFS-E','TOTAL DAS RETENCOES (ISSQN / FEDERAIS)','SIMPLES NACIONAL NA DATA DE COMPETENCIA','REGIME DE APURACAO TRIBUTARIA PELO SN'];
 const soLetras = t => t.replace(/[^A-Z0-9]/g,'');
@@ -1094,7 +1096,111 @@ function lerOcr(T, it, fileName, src){
   fns.push(() => parsePdfText(T, fileName, src));
   const n = melhorLeitura(fns, T); n.src = src || n.src;
   if(!n.reg) n.reg = regTexto(T);
+  try{ reforcarOcr(n, T, it || []); }catch(e){}
   return n;
+}
+
+/* ---------- conferência extra para nota escaneada de baixa qualidade ----------
+   O OCR troca dígitos parecidos (5↔8, 1↔7, 0↔8, 3↔8…). Aqui cada campo é confirmado por outra fonte da própria nota:
+   chave de acesso (número e CNPJ do prestador), dígito verificador do CNPJ, data dentro da competência
+   e a conta valor − retenções = líquido com os valores que aparecem em mais de um lugar. */
+const PARECIDOS = {'0':'869','1':'7','2':'7','3':'85','4':'1','5':'86','6':'58','7':'12','8':'3605','9':'0'};
+const so = t => String(t||'').replace(/\D/g,'');
+function cnpjValido(c){
+  c = so(c); if(c.length !== 14 || /^(\d)\1+$/.test(c)) return false;
+  const dv = b => { let s = 0, w = b.length - 7; for(const ch of b){ s += +ch * w--; if(w < 2) w = 9; } const r = s % 11; return r < 2 ? 0 : 11 - r; };
+  return dv(c.slice(0,12)) === +c[12] && dv(c.slice(0,13)) === +c[13];
+}
+const fmtCnpj = c => so(c).replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5');
+function consertaCnpj(c){
+  c = so(c); if(cnpjValido(c)) return c;
+  if(c.length !== 14) return '';
+  const achados = [];
+  for(let i=0;i<14;i++) for(const d of (PARECIDOS[c[i]]||'')){ const t = c.slice(0,i)+d+c.slice(i+1); if(cnpjValido(t)) achados.push(t); }
+  return achados.length === 1 ? achados[0] : '';
+}
+/* variações de um valor em reais trocando um dígito parecido */
+function variacoes(v){
+  const t = Math.round(v*100).toString(), out = new Set([v]);
+  for(let i=0;i<t.length;i++) for(const d of (PARECIDOS[t[i]]||'')) out.add(+(t.slice(0,i)+d+t.slice(i+1))/100);
+  return [...out];
+}
+function reforcarOcr(n, T, it){
+  const Tn = T.replace(/\s+/g,' ');
+  // 1) chave de acesso da NFS-e nacional: NFS + município(7) + ambiente(1) + tipo(1) + CNPJ(14) + número(13) + AAMM(4) + código(9)
+  let aamm = '';
+  const ch = Tn.replace(/(?<=\d) (?=\d)/g,'').match(/NFS(\d{50})/);
+  if(ch){
+    const d = ch[1], cnpj = d.slice(9,23), num = String(+d.slice(23,36)), mm = d.slice(36,40);
+    if(cnpjValido(cnpj)){
+      n.prestDoc = fmtCnpj(cnpj);
+      if(+num > 0) n.num = num;
+      if(/^\d{2}(0[1-9]|1[0-2])$/.test(mm)) aamm = mm;
+    }
+  }
+  // 2) CNPJs: corrige pelo dígito verificador; o tomador é o outro CNPJ válido da nota
+  const pd = consertaCnpj(n.prestDoc); if(pd) n.prestDoc = fmtCnpj(pd);
+  const td = consertaCnpj(n.tomDoc);
+  if(td && td !== so(n.prestDoc)) n.tomDoc = fmtCnpj(td);
+  else {
+    const cands = [...Tn.matchAll(/(?<![\d.\/-])\d{2}\s?[.,]?\s?\d{3}\s?[.,]?\s?\d{3}\s?[\/1lI|]?\s?\d{4}\s?[-–]?\s?\d{2}(?![\d])/g)].map(m => consertaCnpj(so(m[0]).length===15 ? so(m[0]).slice(0,8)+so(m[0]).slice(9) : so(m[0]))).filter(Boolean);
+    const outro = cands.find(c => c !== so(n.prestDoc));
+    if(outro) n.tomDoc = fmtCnpj(outro);
+  }
+  // 3) data de emissão: tem de ser uma data válida e cair no mês da competência
+  const comp = aamm ? {m:+aamm.slice(2), a:2000 + +aamm.slice(0,2)} : (() => { const m = Tn.match(/COMPET[ÊE]NCIA[^0-9]{0,40}(\d{2})\/(\d{4})/i); return m ? {m:+m[1], a:+m[2]} : null; })();
+  const valida = s => { const m = String(s||'').match(/(\d{2})\/(\d{2})\/(\d{4})/); if(!m) return false; const [dd,mm,aa] = [+m[1],+m[2],+m[3]]; return dd>=1 && dd<=31 && mm>=1 && mm<=12 && (!comp || (mm===comp.m && aa===comp.a)); };
+  if(!valida(n.date)){
+    const datas = [...Tn.matchAll(/\d{2}\/\d{2}\/\d{4}/g)].map(m=>m[0]);
+    const boa = datas.find(valida);
+    if(boa) n.date = boa;
+    else if(comp && n.date){ const m = n.date.match(/(\d{2})\/\d{2}\/\d{4}/); if(m && +m[1] <= 31) n.date = `${m[1]}/${String(comp.m).padStart(2,'0')}/${comp.a}`; }
+  }
+  // 4) município de incidência: linha do IBS "… / 5213103 / MINEIROS / GO"
+  if(!n.mun || n.mun.length < 3 || /ISSQN|SIGLA|ALIQ|INCID|^RED$|^DO /i.test(n.mun)){
+    const m = Tn.match(/\d{7}\s*[\/!|1l]\s*([A-ZÀ-Ú][A-Za-zÀ-ú' ]{2,40}?)\s*[\/!|1l]\s*[A-Z]{2}\b/);
+    if(m) n.mun = m[1].trim();
+    else {   // a cidade que mais aparece como "CIDADE - UF" na nota
+      const cont = {}; for(const x of Tn.matchAll(/\b([A-ZÀ-Ú]{3,}(?: [A-ZÀ-Ú]{2,}){0,3}) - [A-Z]{2}\b/g)) cont[x[1]] = (cont[x[1]]||0) + 1;
+      const top = Object.entries(cont).sort((a,b)=>b[1]-a[1])[0];
+      n.mun = top ? top[0] : (n.mun && /ISSQN|SIGLA|ALIQ|INCID|^RED$|^DO /i.test(n.mun) ? '' : n.mun);
+    }
+    n.mun = n.mun.replace(/[ÍÌ]/g,'I').replace(/^(.)(.*)$/, (x,a,b)=>a+b.toLowerCase()).replace(/\b(\w)/g, c=>c.toUpperCase());
+  }
+  // 5) código de tributação nacional (ex.: 9.01 / 07.02.01)
+  if(!n.item){
+    const par = Tn.match(/\b(\d{1,2}\.\d{2}(?:\.\d{2})?)\d?\s*[\/7|]?\s*\d{6,9}\b/);   // "9.01 / 551080101" (nacional / municipal)
+    const i = Tn.search(/TRIBUTA\w* NACIONAL/i);
+    const m = par || (i >= 0 ? Tn.slice(i, i+120).match(/\b(\d{1,2}\.\d{2}(?:\.\d{2})?)/) : null);
+    if(m) n.item = m[1];
+  }
+  // 6) valores: candidatos de vários lugares + variações de dígito; fica a combinação em que valor − retenções = líquido
+  const vals = re => it.filter(x => re.test(x.n)).flatMap(L => { const v = moneyOf(below(it, x => x === L) || ''); return v ? [v] : []; });
+  const textoVal = re => [...Tn.matchAll(re)].map(m => num(m[1])).filter(Boolean);
+  const cV = [...new Set([n.valor, n.base, ...vals(/^BC ISSQN/), ...vals(/^VALOR DA OPERACAO/), ...textoVal(/Valor Total[:,.]?\s*(\d{1,3}(?:\.\d{3})*,\d{2})/gi)].filter(Boolean))];
+  const cL = [...new Set([n.liq, ...vals(/^VALOR LIQUIDO/)].filter(Boolean))];
+  const outras = TAXES.reduce((t,[k]) => k==='iss' ? t : t + (n.ret[k]||0), 0);
+  const retido = n.ret.iss > 0 || /RETEN[ÇC][ÃA]O DO ISSQN\s*(SIM|S\b)/i.test(Tn) || it.some(L => /^RETENCAO\b/.test(L.n) && /^S(IM)?\b/.test(norm(below(it, x => x === L) || '')));
+  const moedasT = new Set([...Tn.matchAll(/(\d{1,3}(?:\.\d{3})*,\d{2})/g)].map(m => num(m[1])));
+  const cI = [...new Set([n.ret.iss, ...vals(/^ISSQN APURADO/), ...vals(/^TOTAL DAS RETENCOES/)].filter(Boolean))];
+  if(cV.length && cL.length){
+    let melhor = null;
+    const aliqs = n.aliq ? [n.aliq] : [];
+    for(const v0 of cV) for(const v of variacoes(v0)) for(const l0 of cL) for(const l of variacoes(l0)){
+      const custo = (v!==v0) + (l!==l0);
+      const deriv = +(v - outras - l).toFixed(2);
+      const isss = retido ? [...cI, ...(moedasT.has(deriv) && !cI.includes(deriv) ? [deriv] : []), ...(cI.length ? [] : [0])] : [0];
+      for(const i0 of isss) for(const i of (i0 ? variacoes(i0) : [0])){
+        if(Math.abs(v - i - outras - l) > 0.005) continue;
+        let c = custo + (i!==i0) + (cV.filter(x=>x===v).length ? 0 : 0.5);
+        if(aliqs.length && i && Math.abs(i - v*aliqs[0]/100) > 0.02) c += 2;
+        if(!melhor || c < melhor.c) melhor = {v, l, i, c};
+      }
+    }
+    if(melhor){ n.valor = melhor.v; if(!n.base || Math.abs(n.base - melhor.v) > 0.01) n.base = melhor.v; n.liq = melhor.l; if(retido) n.ret.iss = melhor.i;
+      if(!n.aliq && melhor.i && melhor.v) n.aliq = +(melhor.i / melhor.v * 100).toFixed(2);
+      n.checks = (n.checks||[]).filter(c => !/^A nota informa .* de retenções no total/.test(c)); }
+  }
 }
 
 /* ---------- arquivos ---------- */
@@ -2162,7 +2268,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-7';
+const BUILD = '2026-12-02-9';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
