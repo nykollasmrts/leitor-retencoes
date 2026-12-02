@@ -107,7 +107,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .dlg::backdrop{background:rgba(0,0,0,.35)}
 .dlg h2{font-family:var(--f-display);font-size:19px;margin:0}
 .dlg .nsub{margin:-6px 0 0}
-.preflista{display:grid;gap:4px;max-height:50vh;overflow:auto;border-top:1px solid var(--line);padding-top:8px}
+.preflista{display:grid;gap:4px;max-height:28vh;overflow:auto;border-top:1px solid var(--line);padding-top:8px}
 .prefi{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:7px 8px;border-radius:8px;cursor:pointer}
 .prefi:hover{background:var(--accent-soft)}
 .prefi input{width:16px;height:16px;accent-color:var(--accent)}
@@ -404,9 +404,12 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
 </div>
 <dialog id="dlgPref" class="dlg" aria-labelledby="prefTit">
   <h2 id="prefTit">Gerar planilha de retenções</h2>
-  <p class="nsub">Escolha as prefeituras que entram no relatório.</p>
+  <p class="nsub">Prefeituras:</p>
   <label class="prefi todas"><input type="checkbox" id="prefTodas" checked><span>Todas as prefeituras</span></label>
   <div id="prefLista" class="preflista"></div>
+  <p class="nsub" style="margin:4px 0 0">Clientes (empresa tomadora):</p>
+  <label class="prefi todas"><input type="checkbox" id="cliTodas" checked><span>Todos os clientes</span></label>
+  <div id="cliLista" class="preflista"></div>
   <div class="eact"><button type="button" class="primary" id="prefGerar">Gerar planilha</button><button type="button" id="prefCancelar">Cancelar</button></div>
 </dialog>
 <div class="toast" id="toast" hidden></div>
@@ -1773,7 +1776,9 @@ function blockISS(ws, mun, list, RET = RET_TODAS){
     [5,6].forEach(c=>row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
     for(let c=A0;c<R0;c++){ const cell=row.getCell(c); cell.numFmt='0.00%;-0.00%;"-"'; cell.alignment={horizontal:'center'}; if(cell.value==null && !total) cell.value=0; }
     for(let c=R0;c<=COLS;c++) row.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"'; }
+  const linhaTotal = r.number;
   ws.addRow([]); ws.addRow([]);
+  return linhaTotal;
 }
 const LAYOUT = {nfe:'NF-e',nacional:'NFS-e nacional',abrasf:'NFS-e municipal',paulistana:'NFS-e São Paulo',dsf:'NFS-e municipal',ipm:'NFS-e municipal'};
 function situacaoNota(n){
@@ -1846,14 +1851,18 @@ function abrirEscolhaPrefeituras(){
   for(const n of list){ const k = munChave(n); const nm = (n.mun||'').trim() || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TAXES.reduce((t,[x])=>t+(n.ret[x]||0),0); }
   const itens = Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
   const dlg = $('dlgPref');
+  const gc = {};
+  for(const n of list){ const k = cliKey(n); const o = gc[k] ||= {nome:'', doc:n.tomDoc, notas:0}; if((n.tom||'').length > o.nome.length) o.nome = n.tom; o.notas++; }
+  $('cliLista').innerHTML = Object.entries(gc).sort((a,b)=>(a[1].nome||'').localeCompare(b[1].nome||'','pt-BR')).map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}" checked><span>${esc(o.nome||fmtDoc(o.doc)||'Sem tomador')}</span><small>${o.notas} nota${o.notas>1?'s':''}</small></label>`).join('');
+  $('cliTodas').checked = true;
   $('prefLista').innerHTML = itens.map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}" checked><span>${esc(o.nome)}</span><small>${o.notas} nota${o.notas>1?'s':''} · ${brl(o.ret)}</small></label>`).join('');
   $('prefTodas').checked = true;
   dlg.showModal();
 }
-async function makeXlsx(escolhidas){
+async function makeXlsx(escolhidas, clientesSel){
   const notes = monthNotes();
   const btn = $('xlsx');
-  const list = notes.filter(hasRet).filter(n => !escolhidas || escolhidas.has(munChave(n)));
+  const list = notes.filter(hasRet).filter(n => (!escolhidas || escolhidas.has(munChave(n))) && (!clientesSel || clientesSel.has(cliKey(n))));
   if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
   btn.disabled = true; btn.textContent = 'Gerando…';
   try{
@@ -1864,12 +1873,34 @@ async function makeXlsx(escolhidas){
     const abaRetencoes = (nome, notas, RET) => {
     const ws = wb.addWorksheet(nome, {views:[{showGridLines:false}]});
     ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
-    const list = notas;
-    const groups = {};
-    const names = {};
-    for(const n of list){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
-    for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
-      blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0))), RET);
+    const COLS = 7 + RET.length*2, R0 = 7 + RET.length, L = i => String.fromCharCode(64+i);
+    // separação por cliente (empresa tomadora): cada cliente é um bloco com as suas prefeituras e o total do cliente
+    const clientes = {};
+    for(const n of notas){ const k = cliKey(n); const c = clientes[k] ||= {nome:'', doc:n.tomDoc, notas:[]}; if((n.tom||'').length > c.nome.length) c.nome = n.tom; c.notas.push(n); }
+    const ordemCli = Object.values(clientes).sort((a,b)=>(a.nome||fmtDoc(a.doc)).localeCompare(b.nome||fmtDoc(b.doc),'pt-BR'));
+    for(const cli of ordemCli){
+      const tr = ws.addRow(['CLIENTE: ' + (cli.nome || 'Tomador não identificado').toUpperCase() + (cli.doc ? '  ·  CNPJ ' + fmtDoc(cli.doc) : '')]);
+      ws.mergeCells(tr.number,1,tr.number,COLS); tr.height = 22;
+      for(let c=1;c<=COLS;c++){ const cell = tr.getCell(c); cell.fill = FILL('404040'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:12}; cell.alignment = {horizontal:'center', vertical:'middle'}; }
+      ws.addRow([]);
+      const groups = {}, names = {};
+      for(const n of cli.notas){ const nm = (n.mun||'').trim() || 'Município não identificado'; const k = norm(nm); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
+      const totais = [];
+      for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
+        totais.push(blockISS(ws, names[k], groups[k].sort((a,b)=>((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET));
+      }
+      // total do cliente = soma dos totais das prefeituras dele
+      const sumOf = f => +cli.notas.reduce((t,n)=>t+(f(n)||0),0).toFixed(2);
+      const soma = c => totais.map(x => L(c)+x).join('+');
+      const tot = ['TOTAL DO CLIENTE','','','',{formula:soma(5), result:sumOf(n=>n.valor)},{formula:soma(6), result:sumOf(n=>n.base||n.valor)}];
+      RET.forEach(()=>tot.push(''));
+      RET.forEach(([k],i)=>tot.push({formula:soma(R0+i), result:sumOf(n=>n.ret[k])}));
+      tot.push({formula:soma(COLS), result:sumOf(n=>RET.reduce((t,[k])=>t+(n.ret[k]||0),0))});
+      const r = ws.addRow(tot);
+      styleRow(r,1,COLS,{fill:'D9D9D9',bold:true,border:{top:{style:'medium', color:{argb:'FF404040'}},bottom:{style:'medium', color:{argb:'FF404040'}},left:thin,right:thin}});
+      [5,6].forEach(c=>r.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"');
+      for(let c=R0;c<=COLS;c++) r.getCell(c).numFmt='#,##0.00;-#,##0.00;"-"';
+      ws.addRow([]); ws.addRow([]); ws.addRow([]);
     }
     };
     abaRetencoes('Retenções bruta', list, RET_TODAS);
@@ -1887,11 +1918,15 @@ async function makeXlsx(escolhidas){
 $('xlsx').addEventListener('click', abrirEscolhaPrefeituras);
 $('prefTodas').addEventListener('change', e => { for(const c of $('prefLista').querySelectorAll('input')) c.checked = e.target.checked; });
 $('prefLista').addEventListener('change', () => { const cs = [...$('prefLista').querySelectorAll('input')]; $('prefTodas').checked = cs.every(c=>c.checked); });
+$('cliTodas').addEventListener('change', e => { for(const c of $('cliLista').querySelectorAll('input')) c.checked = e.target.checked; });
+$('cliLista').addEventListener('change', () => { const cs = [...$('cliLista').querySelectorAll('input')]; $('cliTodas').checked = cs.every(c=>c.checked); });
 $('prefCancelar').addEventListener('click', () => $('dlgPref').close());
 $('prefGerar').addEventListener('click', () => {
   const sel = new Set([...$('prefLista').querySelectorAll('input:checked')].map(c=>c.value));
+  const cli = new Set([...$('cliLista').querySelectorAll('input:checked')].map(c=>c.value));
   if(!sel.size){ toast('Escolha pelo menos uma prefeitura.'); return; }
-  $('dlgPref').close(); makeXlsx(sel);
+  if(!cli.size){ toast('Escolha pelo menos um cliente.'); return; }
+  $('dlgPref').close(); makeXlsx(sel, cli);
 });
 async function makeRelacaoXlsx(){
   const notes = monthNotes(); const btn = $('rXlsx');
@@ -2099,7 +2134,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-01-27';
+const BUILD = '2026-12-02-1';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
