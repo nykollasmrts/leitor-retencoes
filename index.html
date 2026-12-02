@@ -117,6 +117,8 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .busca:focus-within{border-color:var(--accent);outline:2px solid var(--accent-soft)}
 .busca input{flex:1;min-width:0;border:none;background:transparent;font:500 14px var(--f-body);color:var(--ink);padding:9px 0;outline:none}
 .busca span{font-size:12.5px;white-space:nowrap}
+.busca select{border:none;border-left:1px solid var(--line);border-radius:0;background:transparent;font:500 13.5px var(--f-body);color:var(--ink);padding:8px 4px 8px 12px;max-width:260px;cursor:pointer}
+.busca select.on{color:var(--accent-text);font-weight:600}
 mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
 .pill.infra{background:#e3ecf7;color:#1f4e79}
 .pill.rec{background:#e8f3e3;color:#2f6b2a}
@@ -328,7 +330,7 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
         <button type="button" id="xlsx" class="primary">Gerar planilha Excel</button>
       </div>
     </div>
-    <div class="busca"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="busca" placeholder="Pesquisar nota: número, prestador, tomador, CNPJ, prefeitura ou valor" autocomplete="off" aria-label="Pesquisar nota"><span id="buscaInfo"></span></div>
+    <div class="busca"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="busca" placeholder="Pesquisar nota: número, prestador, tomador, CNPJ ou valor" autocomplete="off" aria-label="Pesquisar nota"><span id="buscaInfo"></span><select id="fPref" aria-label="Filtrar por prefeitura" title="Filtrar por prefeitura"></select></div>
     <div class="seg" role="radiogroup" aria-label="Mostrar notas" id="seg"></div>
     <select id="filter" hidden aria-hidden="true" tabindex="-1">
       <option value="all">Todas</option><option value="ret">Com retenção</option><option value="none">Sem retenção</option><option value="chk">Para conferir</option><option value="dup">Duplicadas</option><option value="infra">INFRA</option><option value="rec">REC</option>
@@ -1503,7 +1505,16 @@ function casaBusca(n, q){
 }
 function renderTable(){
   const q = ($('busca')?.value || '').trim();
-  const notes = q ? allNotes().filter(n => casaBusca(n, q)) : monthNotes();
+  const base = q ? allNotes().filter(n => casaBusca(n, q)) : monthNotes();
+  // filtro por prefeitura (lista montada com as prefeituras das notas do mês ou da pesquisa)
+  const fp = $('fPref'); let pref = fp ? fp.value : '';
+  if(fp){
+    const g = {}; for(const n of base){ const k = munChave(n); const nm = (n.mun||'').trim() || 'Município não identificado'; const o = g[k] ||= {nome:nm, qt:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.qt++; }
+    if(pref && !g[pref]) pref = '';
+    fp.innerHTML = `<option value="">Todas as prefeituras (${Object.keys(g).length})</option>` + Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR')).map(([k,o])=>`<option value="${esc(k)}">${esc(o.nome)} · ${o.qt}</option>`).join('');
+    fp.value = pref; fp.classList.toggle('on', !!pref);
+  }
+  const notes = pref ? base.filter(n => munChave(n) === pref) : base;
   const bi = $('buscaInfo'); if(bi) bi.textContent = q ? `${notes.length} encontrada${notes.length===1?'':'s'} em todos os meses` : '';
   const f = $('filter').value;
   const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)) || (f==='infra'||f==='rec')&&tipoDe(n)===f);
@@ -1986,6 +1997,7 @@ $('copy').addEventListener('click',()=>{
   });
 });
 $('filter').addEventListener('change',render);
+$('fPref').addEventListener('change', render);
 let buscaT = null;
 $('busca').addEventListener('input', () => { clearTimeout(buscaT); buscaT = setTimeout(render, 150); });
 $('busca').addEventListener('keydown', e => { if(e.key==='Escape'){ e.target.value=''; render(); } });
@@ -2150,7 +2162,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-6';
+const BUILD = '2026-12-02-7';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
