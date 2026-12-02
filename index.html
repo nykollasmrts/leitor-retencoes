@@ -289,6 +289,7 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
     </div>
     <div class="btns">
       <label class="filebtn primary" for="files">Escolher arquivos<input type="file" id="files" multiple accept=".zip,.xml,.pdf,.png,.jpg,.jpeg,.webp,application/zip,text/xml,application/xml,application/pdf,image/png,image/jpeg,image/webp"></label>
+      <button type="button" id="addManual">+ Adicionar nota manualmente</button>
       <button type="button" id="clearAll">Excluir notas do mês</button>
     </div>
   </section>
@@ -1265,7 +1266,7 @@ const monthLabel = m => m==='sem-data' ? 'Sem data' : MESES[+m.slice(5)-1].repla
 let curMonth = 'all';
 const monthNotes = () => curMonth==='all' ? allNotes() : allNotes().filter(n=>monthOf(n)===curMonth);
 const allNotes = () => notes;
-const KEEP = ['uid','fonte','arq','tipo','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
+const KEEP = ['uid','fonte','arq','tipo','manual','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
 const pack = n => { const o = {}; for(const k of KEEP) if(n[k]!==undefined) o[k]=n[k]; return o; };
 
 /* ---------- base compartilhada (Supabase): login, gravação nota a nota e tempo real ---------- */
@@ -1444,6 +1445,17 @@ $('clearAll').addEventListener('click', () => {
 });
 
 /* backup em arquivo */
+/* nota lançada à mão: abre o formulário em branco já no mês que está na tela */
+$('addManual').addEventListener('click', () => {
+  const hoje = new Date();
+  const mes = curMonth !== 'all' && curMonth !== 'sem-data' ? curMonth : `${hoje.getFullYear()}-${String(hoje.getMonth()+1).padStart(2,'0')}`;
+  const n = {file:'(lançada à mão)', src:'Manual', kind:'manual', manual:true, editada:true, checks:[], info:[], ret:{}, date:`${mes}-01`, valor:0, liq:0};
+  n.id = ++noteSeq; n.addedAt = new Date().toISOString(); n.analisada = true;
+  notes.push(n); curMonth = mes; $('busca').value = ''; $('filter').value = 'all'; if($('fPref')) $('fPref').value = '';
+  editId = n.id; refreshMonths(mes); render();
+  const el = document.getElementById('ed-num'); if(el){ el.scrollIntoView({block:'center'}); el.focus(); }
+  toast('Preencha os dados da nota e clique em Salvar nota.');
+});
 $('bkExport').addEventListener('click', async () => {
   if(!notes.length){ toast('Ainda não há notas para exportar.'); return; }
   const d = new Date(); const fname = `backup-retencoes-${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.json`;
@@ -1701,7 +1713,7 @@ function renderTable(){
       hasRet(n)?'<span class="pill ret">Com retenção</span>':'<span class="pill ok">Sem retenção</span>',
       n.checks.length?'<span class="pill chk">Conferir</span>':'',
       dupIds.has(n.id)?'<span class="pill chk">Duplicada</span>':'',
-      n.editada?'<span class="pill ia">Corrigida</span>':'',
+      n.manual?'<span class="pill ia">Lançada à mão</span>':n.editada?'<span class="pill ia">Corrigida</span>':'',
       n.ia?'<span class="pill ia">Lida '+(n.src==='PDF'?'do PDF':'da imagem')+'</span>':''
     ].join('');
     const cells = TAXES.map(([k,l])=>{ const v=n.ret[k]||0;
@@ -1848,10 +1860,11 @@ function editorRow(n){
       ${f('tom','Tomador',n.tom||'','wide')}${f('tomDoc','CNPJ tomador',fmtDoc(n.tomDoc))}
       <label class="ef"><span>Tipo (relatórios)</span><select id="ed-tipo"><option value=""${!n.tipo?' selected':''}>Automático (${TIPO_NOME[tipoAuto(n)]})</option><option value="infra"${n.tipo==='infra'?' selected':''}>INFRA – infraestrutura</option><option value="rec"${n.tipo==='rec'?' selected':''}>REC – receita</option></select></label>
       <label class="ef wide"><span>Regime do prestador</span><select id="ed-reg">${Object.entries(REG_NOME).map(([v,l])=>`<option value="${v}"${(n.reg||'')===v?' selected':''}>${l}</option>`).join('')}</select></label>
+      ${f('item','Código de tributação',fmtItem(n.item)||'')}${f('aliq','Alíquota ISS (%)',n.aliq?String(n.aliq).replace('.',','):'')}
       ${f('valor','Valor do serviço',moneyIn(n.valor))}${f('liq','Valor líquido',moneyIn(n.liq))}
       ${TAXES.map(([k,l])=>f(k,l+' retido',moneyIn(n.ret[k]))).join('')}
     </div>
-    <div class="eact"><button type="submit" class="primary">Salvar correção</button><button type="button" data-cancel="1">Cancelar</button></div>
+    <div class="eact"><button type="submit" class="primary">${n.manual && !n.num ? 'Salvar nota' : 'Salvar correção'}</button><button type="button" data-cancel="1">Cancelar</button></div>
   </form></td></tr>`;
 }
 $('rows').addEventListener('submit', e => {
@@ -1862,18 +1875,20 @@ $('rows').addEventListener('submit', e => {
   n.prestDoc = g('prestDoc').replace(/\D/g,''); n.tomDoc = g('tomDoc').replace(/\D/g,'');
   const dt = g('date').match(/(\d{2})\/(\d{2})\/(\d{4})/); n.date = dt ? `${dt[3]}-${dt[2]}-${dt[1]}` : g('date');
   n.reg = g('reg'); n.tipo = g('tipo') || undefined; if(!n.tipo) delete n.tipo;
+  n.item = g('item').replace(/[^\d.]/g,''); { const a = num(g('aliq').replace('%','')); if(a) n.aliq = a; }
+  if(!n.liq && n.valor) n.liq = +(n.valor - TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0)).toFixed(2);   // líquido em branco: calcula
   n.valor = num(g('valor')); n.liq = num(g('liq')); if(!n.base || n.base===n.valor) n.base = n.valor;
   for(const [k] of TAXES) n.ret[k] = num(g(k));
   const a = analisar(n); n.checks = a.warn; n.info = a.info; n.editada = true; n.analisada = true;
   editId = null; refreshMonths(); render(); persist();
-  toast(`Nota ${n.num||''} corrigida${a.warn.length ? ' · ainda há '+a.warn.length+' ponto'+(a.warn.length>1?'s':'')+' para conferir' : ''}.`);
+  toast(`Nota ${n.num||''} ${n.manual?'salva':'corrigida'}${a.warn.length ? ' · ainda há '+a.warn.length+' ponto'+(a.warn.length>1?'s':'')+' para conferir' : ''}.`);
 });
 $('rows').addEventListener('click', e => {
   const rb = e.target.closest('[data-rean]');
   if(rb){ const n = notes.find(x => String(x.id) === rb.dataset.rean); if(n) reanalisar([n]); return; }
   const ed = e.target.closest('[data-edit]');
   if(ed){ editId = editId===+ed.dataset.edit ? null : +ed.dataset.edit; render(); const i = document.getElementById('ed-num'); if(i) i.focus(); return; }
-  if(e.target.closest('[data-cancel]')){ editId = null; render(); return; }
+  if(e.target.closest('[data-cancel]')){ const n = notes.find(x => x.id === editId); if(n && n.manual && !n.num && !n.valor){ notes = notes.filter(x => x !== n); refreshMonths(); } editId = null; render(); return; }
   const d = e.target.closest('[data-del]');
   if(d){ const n = notes.find(x => String(x.id) === d.dataset.del); removeNotes([+d.dataset.del], `Nota ${n&&n.num?n.num+' ':''}excluída.`); return; }
   const b = e.target.closest('[data-dl]'); if(!b) return;
@@ -2313,7 +2328,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-13';
+const BUILD = '2026-12-02-14';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
