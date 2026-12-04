@@ -113,6 +113,15 @@ tfoot td{font-weight:600;border-top:2px solid var(--line);border-bottom:none;bac
 .prefi input{width:16px;height:16px;accent-color:var(--accent)}
 .prefi small{color:var(--muted);font-size:12.5px;white-space:nowrap}
 .prefi.todas{font-weight:600}
+.msel{position:relative}
+.msel .prefi span{text-transform:none;letter-spacing:0;font:500 14px var(--f-body);color:var(--ink)}
+.msel .prefi.todas span{font-weight:600}
+.msel summary{list-style:none;cursor:pointer;font:500 14px var(--f-body);padding:8px 34px 8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink);min-width:min(260px,100%);max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;position:relative}
+.msel summary::-webkit-details-marker{display:none}
+.msel summary::after{content:"▾";position:absolute;right:12px;top:50%;transform:translateY(-50%);color:var(--muted)}
+.msel[open] summary,.msel summary.on{border-color:var(--accent)}
+.msel summary.on{color:var(--accent-text);font-weight:600}
+.mselp{position:absolute;z-index:20;top:calc(100% + 4px);left:0;min-width:300px;max-height:340px;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 10px 28px rgba(0,0,0,.16)}
 .busca{display:flex;align-items:center;gap:8px;margin:0 18px 12px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--muted)}
 .busca:focus-within{border-color:var(--accent);outline:2px solid var(--accent-soft)}
 .busca input{flex:1;min-width:0;border:none;background:transparent;font:500 14px var(--f-body);color:var(--ink);padding:9px 0;outline:none}
@@ -353,6 +362,11 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
       <label class="fld" for="pTrib"><span>Retenção</span><select id="pTrib">
         <option value="all">Todas as retenções</option><option value="iss">ISS</option><option value="csrf">CSRF</option><option value="irrf">IRRF</option><option value="inss">INSS</option>
       </select></label>
+      <div class="fld"><span>Prefeituras</span>
+        <details class="msel" id="pPrefBox"><summary id="pPrefResumo">Todas as prefeituras</summary>
+          <div class="mselp"><label class="prefi todas"><input type="checkbox" id="pPrefTodas" checked><span>Todas as prefeituras</span></label><div id="pPrefLista"></div></div>
+        </details>
+      </div>
     </div>
     <div class="kpis" id="pKpis"></div>
     <section class="pcard">
@@ -1748,6 +1762,7 @@ const TAXNAME = {csrf:'CSRF', iss:'ISS',pis:'PIS',cofins:'COFINS',csll:'CSLL',ir
 const PK = ['iss','pis','cofins','csll','irrf','inss'];
 const cliKey = n => String(n.tomDoc||'').replace(/\D/g,'') || norm(n.tom||'') || '—';
 let painelOn = false, abaAtual = 'notas';
+const pPrefSel = new Set();   // prefeituras escolhidas no painel (vazio = todas)
 const sortNums = a => [...new Set(a)].sort((x,y)=>(+x||Infinity)-(+y||Infinity) || x.localeCompare(y));
 function renderPainel(){
   if(!painelOn) return;
@@ -1761,7 +1776,16 @@ function renderPainel(){
   sel.value = clients[cur] || cur==='all' ? cur : 'all';
   const cli = sel.value, trib = $('pTrib').value;
   const keys = trib==='all' ? PK : trib==='csrf' ? ['pis','cofins','csll'] : [trib];
-  const list = notes.filter(n => (cli==='all' || cliKey(n)===cli) && keys.some(x=>(n.ret[x]||0)>0));   // só notas com retenção
+  const base = notes.filter(n => (cli==='all' || cliKey(n)===cli) && keys.some(x=>(n.ret[x]||0)>0));   // só notas com retenção
+  // escolha de prefeituras (vazio = todas)
+  { const gp = {}; for(const n of base){ const k = munChave(n), nm = nomeMun(n) || 'Não identificada'; const o = gp[k] ||= {nome:nm, qt:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.qt++; }
+    for(const k of [...pPrefSel]) if(!gp[k]) pPrefSel.delete(k);
+    $('pPrefLista').innerHTML = Object.entries(gp).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR')).map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}"${!pPrefSel.size||pPrefSel.has(k)?' checked':''}><span>${esc(o.nome)}</span><small>${o.qt} nota${o.qt>1?'s':''}</small></label>`).join('');
+    $('pPrefTodas').checked = !pPrefSel.size;
+    const nomes = [...pPrefSel].map(k => gp[k]?.nome).filter(Boolean);
+    $('pPrefResumo').textContent = !nomes.length ? 'Todas as prefeituras' : nomes.length <= 2 ? nomes.join(' e ') : `${nomes.length} prefeituras`;
+    $('pPrefResumo').classList.toggle('on', !!nomes.length); }
+  const list = pPrefSel.size ? base.filter(n => pPrefSel.has(munChave(n))) : base;
   // agrupa por prefeitura
   const g = {};
   for(const n of list){
@@ -1827,6 +1851,13 @@ $('tb-relacao').addEventListener('click', ()=>showTab('relacao'));
 $('tb-renomear').addEventListener('click', ()=>showTab('renomear'));
 $('pCliente').addEventListener('change', renderPainel);
 $('pTrib').addEventListener('change', renderPainel);
+$('pPrefTodas').addEventListener('change', e => { pPrefSel.clear(); renderPainel(); });
+$('pPrefLista').addEventListener('change', () => {
+  const cs = [...$('pPrefLista').querySelectorAll('input')], marc = cs.filter(c=>c.checked).map(c=>c.value);
+  pPrefSel.clear(); if(marc.length && marc.length < cs.length) marc.forEach(k => pPrefSel.add(k));   // todas marcadas (ou nenhuma) = sem filtro
+  renderPainel();
+});
+document.addEventListener('click', e => { const b = $('pPrefBox'); if(b && b.open && !b.contains(e.target)) b.open = false; });
 
 /* ---------- baixar arquivos ---------- */
 async function saveBlob(blob, fname){
@@ -2330,7 +2361,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-02-15';
+const BUILD = '2026-12-04-1';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
