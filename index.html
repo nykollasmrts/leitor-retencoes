@@ -1762,7 +1762,7 @@ const TAXNAME = {csrf:'CSRF', iss:'ISS',pis:'PIS',cofins:'COFINS',csll:'CSLL',ir
 const PK = ['iss','pis','cofins','csll','irrf','inss'];
 const cliKey = n => String(n.tomDoc||'').replace(/\D/g,'') || norm(n.tom||'') || '—';
 let painelOn = false, abaAtual = 'notas';
-const pPrefSel = new Set();   // prefeituras escolhidas no painel (vazio = todas)
+let pPrefSel = null;   // prefeituras escolhidas no painel: null = todas · conjunto vazio = nenhuma
 const sortNums = a => [...new Set(a)].sort((x,y)=>(+x||Infinity)-(+y||Infinity) || x.localeCompare(y));
 function renderPainel(){
   if(!painelOn) return;
@@ -1779,13 +1779,13 @@ function renderPainel(){
   const base = notes.filter(n => (cli==='all' || cliKey(n)===cli) && keys.some(x=>(n.ret[x]||0)>0));   // só notas com retenção
   // escolha de prefeituras (vazio = todas)
   { const gp = {}; for(const n of base){ const k = munChave(n), nm = nomeMun(n) || 'Não identificada'; const o = gp[k] ||= {nome:nm, qt:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.qt++; }
-    for(const k of [...pPrefSel]) if(!gp[k]) pPrefSel.delete(k);
-    $('pPrefLista').innerHTML = Object.entries(gp).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR')).map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}"${!pPrefSel.size||pPrefSel.has(k)?' checked':''}><span>${esc(o.nome)}</span><small>${o.qt} nota${o.qt>1?'s':''}</small></label>`).join('');
-    $('pPrefTodas').checked = !pPrefSel.size;
-    const nomes = [...pPrefSel].map(k => gp[k]?.nome).filter(Boolean);
-    $('pPrefResumo').textContent = !nomes.length ? 'Todas as prefeituras' : nomes.length <= 2 ? nomes.join(' e ') : `${nomes.length} prefeituras`;
-    $('pPrefResumo').classList.toggle('on', !!nomes.length); }
-  const list = pPrefSel.size ? base.filter(n => pPrefSel.has(munChave(n))) : base;
+    if(pPrefSel) for(const k of [...pPrefSel]) if(!gp[k]) pPrefSel.delete(k);
+    $('pPrefLista').innerHTML = Object.entries(gp).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR')).map(([k,o])=>`<label class="prefi"><input type="checkbox" value="${esc(k)}"${!pPrefSel||pPrefSel.has(k)?' checked':''}><span>${esc(o.nome)}</span><small>${o.qt} nota${o.qt>1?'s':''}</small></label>`).join('');
+    $('pPrefTodas').checked = !pPrefSel;
+    const nomes = pPrefSel ? [...pPrefSel].map(k => gp[k]?.nome).filter(Boolean) : [];
+    $('pPrefResumo').textContent = !pPrefSel ? 'Todas as prefeituras' : !nomes.length ? 'Nenhuma prefeitura' : nomes.length <= 2 ? nomes.join(' e ') : `${nomes.length} prefeituras`;
+    $('pPrefResumo').classList.toggle('on', !!pPrefSel); }
+  const list = pPrefSel ? base.filter(n => pPrefSel.has(munChave(n))) : base;
   // agrupa por prefeitura
   const g = {};
   for(const n of list){
@@ -1851,10 +1851,10 @@ $('tb-relacao').addEventListener('click', ()=>showTab('relacao'));
 $('tb-renomear').addEventListener('click', ()=>showTab('renomear'));
 $('pCliente').addEventListener('change', renderPainel);
 $('pTrib').addEventListener('change', renderPainel);
-$('pPrefTodas').addEventListener('change', e => { pPrefSel.clear(); renderPainel(); });
+$('pPrefTodas').addEventListener('change', e => { pPrefSel = e.target.checked ? null : new Set(); renderPainel(); });   // marca tudo / desmarca tudo
 $('pPrefLista').addEventListener('change', () => {
   const cs = [...$('pPrefLista').querySelectorAll('input')], marc = cs.filter(c=>c.checked).map(c=>c.value);
-  pPrefSel.clear(); if(marc.length && marc.length < cs.length) marc.forEach(k => pPrefSel.add(k));   // todas marcadas (ou nenhuma) = sem filtro
+  pPrefSel = marc.length === cs.length ? null : new Set(marc);   // todas marcadas = sem filtro
   renderPainel();
 });
 document.addEventListener('click', e => { const b = $('pPrefBox'); if(b && b.open && !b.contains(e.target)) b.open = false; });
@@ -2361,7 +2361,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-04-1';
+const BUILD = '2026-12-04-2';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
