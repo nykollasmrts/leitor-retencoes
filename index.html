@@ -408,7 +408,6 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
           <option value="nfEmitData">NF 1203 - Emitente - 29-10-2026.pdf</option>
         </select></label>
         <label class="chk"><input type="checkbox" id="rnSeparar" checked> Separar PDF com várias notas (um arquivo por nota)</label>
-        <label class="chk"><input type="checkbox" id="rnLancar"> Também lançar as notas no leitor</label>
       </div>
       <div class="progress" id="rnProg" hidden><span class="spin" aria-hidden="true"></span><span id="rnProgText">Lendo…</span></div>
       <div class="phead" style="margin-top:14px"><div class="ntitle"><h2>Arquivos renomeados</h2><span class="pnote" id="rnNote"></span></div>
@@ -2317,7 +2316,6 @@ async function rnProcessar(list){
         } else rnItens.push({orig:f.name, blob:f, ext, nums:[], erro:'não é PDF, XML nem imagem de nota'});
       }catch(e){ rnItens.push({orig:f.name, blob:f, ext, nums:[], erro:e.message||'não foi possível ler'}); }
     }
-    if($('rnLancar').checked && originais.length){ $('rnProgText').textContent = 'Lançando as notas no leitor…'; await handleFiles(originais); }
   } finally { $('rnProg').hidden = true; }
   rnNomear(); rnRender();
 }
@@ -2361,7 +2359,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-04-2';
+const BUILD = '2026-12-08-1';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
