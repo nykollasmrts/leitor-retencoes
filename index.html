@@ -467,6 +467,9 @@ const tipoAuto = n => tipoMotivo(n).tipo;
 function tipoMotivo(n){
   if(n.tipo) return {tipo:n.tipo, motivo:'Definido à mão no ✎ (Tipo para relatórios).'};
   const item = String(n.item||'').replace(/\D/g,'');
+  // regras fixas da equipe: crédito imobiliário (15.18) e o prestador HABITART são sempre receita
+  if(itemDigitos(item).startsWith('1518')) return {tipo:'rec', motivo:'Código de tributação 15.18: serviços relacionados a crédito imobiliário (emissão, alteração, transferência e renegociação de contrato). Regra da equipe: sempre REC.'};
+  if(/HABITART/i.test(String(n.prest||''))) return {tipo:'rec', motivo:'Prestador HABITART. Regra da equipe: sempre REC.'};
   if(itemDigitos(item).startsWith('1005')) return {tipo:'rec', motivo:'Código de tributação 10.05: agenciamento, corretagem ou intermediação de bens imóveis (comissão de venda).'};
   if(itemDigitos(item).startsWith('1009')) return {tipo:'rec', motivo:'Código de tributação 10.09: representação comercial (comissão).'};
   const d = String(n.desc||''); const m = d.match(REC_RE);
@@ -2359,7 +2362,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-08-1';
+const BUILD = '2026-12-10-1';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
