@@ -183,6 +183,8 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
 .ctrlret label:has(input:checked){border-color:var(--ret);color:var(--ret);font-weight:600}
 .ctrlret input{accent-color:var(--orange)}
 .ntable td.off,.ntable th.off{opacity:.35}
+.ntable tr.compet td{background:var(--ret-soft);color:var(--ret);font:600 15px var(--f-display);padding:10px 14px;border-top:2px solid var(--ret)}
+.ntable tr.compet small{font:500 13px var(--f-body,inherit);color:var(--muted);margin-left:10px}
 .tabpanel{display:grid;gap:22px}
 .pfilters{display:flex;flex-wrap:wrap;gap:12px}
 .fld{display:grid;gap:4px;min-width:0}
@@ -1307,6 +1309,9 @@ const allNotes = () => notes.filter(n => !n.controle === !modoCtrl);
 let ctrlRet = new Set(['iss','pis','cofins','csll','irrf','inss']);
 try{ const v = JSON.parse(localStorage.getItem('leitor-controle-ret')||'null'); if(Array.isArray(v) && v.length) ctrlRet = new Set(v); }catch(e){}
 /* retenções que contam: todas nas notas do mês; no CONTROLE, só as escolhidas */
+const compLabel = m => m==='sem-data' ? 'Sem data' : m.slice(5)+'/'+m.slice(0,4);
+/* CONTROLE: notas em ordem de competência (mês de emissão), da mais antiga para a mais nova */
+const ordemComp = ls => [...ls].sort((a,b) => monthOf(a).localeCompare(monthOf(b)) || ((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true}));
 const TX = () => modoCtrl ? TAXES.filter(([k]) => ctrlRet.has(k)) : TAXES;
 const KEEP = ['uid','controle','fonte','arq','tipo','manual','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
 const pack = n => { const o = {}; for(const k of KEEP) if(n[k]!==undefined) o[k]=n[k]; return o; };
@@ -1750,8 +1755,11 @@ function renderTable(){
     $('rows').innerHTML = `<tr><td colspan="12" class="empty">${q && !notes.length ? `Nenhuma nota encontrada para “${esc(q)}”. Tente o número, parte do nome ou o CNPJ.` : notes.length?'Nenhuma nota neste filtro.':'Envie XMLs ou PDFs para ver as retenções.'}</td></tr>`;
     $('foot').innerHTML=''; return;
   }
-  $('rows').innerHTML = shown.map(n=>{
+  const ordem = modoCtrl ? ordemComp(shown) : shown;
+  const porComp = {}; if(modoCtrl) for(const n of ordem){ const o = porComp[monthOf(n)] ||= {qt:0, ret:0}; o.qt++; o.ret += TX().reduce((t,[k])=>t+(n.ret[k]||0),0); }
+  $('rows').innerHTML = ordem.map((n,i)=>{
     const st = status(n);
+    const mc = monthOf(n), hdr = modoCtrl && (i===0 || monthOf(ordem[i-1])!==mc) ? `<tr class="compet"><td colspan="12">Competência ${esc(compLabel(mc))}<small>${porComp[mc].qt} nota${porComp[mc].qt>1?'s':''} · ${brl(porComp[mc].ret)} retidos</small></td></tr>` : '';
     const tags = [
       `<span class="pill ${tipoDe(n)==='rec'?'rec':'infra'}" title="${tipoDe(n)==='rec'?'Receita: corretagem e comissão':'Infraestrutura: produção, insumos, materiais, publicidade, gestão comercial'}${n.tipo?' (definido à mão)':''}">${TIPO_NOME[tipoDe(n)]}</span>`,
       `<span class="pill ex">${REG_NOME[n.reg||'']}</span>`,
@@ -1765,7 +1773,7 @@ function renderTable(){
       if(modoCtrl && !ctrlRet.has(k)) return `<td class="num dash off" data-label="${l}">${v>0?brl(v):'—'}</td>`;
       return v>0?`<td class="num" data-label="${l}"><span class="retv">${brl(v)}</span><span class="pct">${pct(v,n.valor)}</span></td>`:`<td class="num dash" data-label="${l}">—</td>`; }).join('');
     const liq = n.liq || (n.valor ? n.valor - TAXES.reduce((s,[k])=>s+(n.ret[k]||0),0) : 0);
-    return `<tr>
+    return hdr + `<tr>
       <td class="nota"><b>${esc(n.num||'s/ nº')}</b>${n.mun?`<small class="pref">ISS para ${esc(nomeMun(n))}</small>`:''}<small>${esc(fmtDate(n.date))} · ${esc(n.src)}${n.page?' pág. '+n.page:''}${n.kind!=='pdf'?' '+(({nfe:'NF-e',nacional:'NFS-e nacional',abrasf:'NFS-e municipal',paulistana:'NFS-e São Paulo',dsf:'NFS-e municipal',ipm:'NFS-e municipal'}[n.kind]||'')):''}</small><div class="tags">${tags}</div>${n.checks.map(c=>`<small class="aw">${esc(c)}</small>`).join('')}${(n.info||[]).map(c=>`<small class="ai">${esc(c)}</small>`).join('')}${n.fileObj && (n.checks.length || !hasRet(n)) ? `<button type="button" class="mini" data-dl="${n.id}">Baixar arquivo</button>` : ''}</td>
       <td class="party" data-label="Prestador"><span>${esc(n.prest||'—')}</span><small>${esc(fmtDoc(n.prestDoc))}</small></td>
       <td class="party" data-label="Tomador"><span>${esc(n.tom||'—')}</span><small>${esc(fmtDoc(n.tomDoc))}</small></td>
@@ -1781,8 +1789,9 @@ function tsv(){
   const f = $('filter').value;
   const shown = notes.filter(n => f==='all' || (f==='ret'&&hasRet(n)) || (f==='none'&&!hasRet(n)) || (f==='chk'&&n.checks.length) || (f==='dup'&&dupIds.has(n.id)) || (f==='infra'||f==='rec')&&tipoDe(n)===f);
   const nb = v => (v||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const head = ['Tipo','Nota','Data','Origem','Prestador','CNPJ prestador','Tomador','CNPJ tomador','Valor serviço',...TAXES.map(t=>t[1]+' retido'),'Situação'];
-  const lines = shown.map(n=>[TIPO_NOME[tipoDe(n)],n.num,fmtDate(n.date),n.src,n.prest,fmtDoc(n.prestDoc),n.tom,fmtDoc(n.tomDoc),nb(n.valor),...TAXES.map(([k])=>nb(n.ret[k])),hasRet(n)?'Com retenção':'Sem retenção'].map(x=>String(x??'').replace(/\t|\n/g,' ')).join('\t'));
+  const comp = modoCtrl; const lista = comp ? ordemComp(shown) : shown;
+  const head = [...(comp?['Competência']:[]),'Tipo','Nota','Data','Origem','Prestador','CNPJ prestador','Tomador','CNPJ tomador','Valor serviço',...TAXES.map(t=>t[1]+' retido'),'Situação'];
+  const lines = lista.map(n=>[...(comp?[compLabel(monthOf(n))]:[]),TIPO_NOME[tipoDe(n)],n.num,fmtDate(n.date),n.src,n.prest,fmtDoc(n.prestDoc),n.tom,fmtDoc(n.tomDoc),nb(n.valor),...TAXES.map(([k])=>nb(n.ret[k])),hasRet(n)?'Com retenção':'Sem retenção'].map(x=>String(x??'').replace(/\t|\n/g,' ')).join('\t'));
   return [head.join('\t'),...lines].join('\n');
 }
 function toast(msg, undo){
@@ -2123,6 +2132,28 @@ function sheetTodas(wb, list){
   }
 }
 /* aba com o porquê de cada nota ser INFRA ou REC, com o código de tributação */
+/* CONTROLE: resumo com uma linha por competência e o total retido de cada imposto escolhido */
+function abaResumoComp(wb, list, RET){
+  const ws = wb.addWorksheet('Resumo por competência', {views:[{showGridLines:false}]});
+  const head = ['COMPETÊNCIA','NOTAS','VALOR NF',...RET.map(t=>t[1]),'TOTAL RETIDO'];
+  ws.columns = [{width:16},{width:9},{width:16},...RET.map(()=>({width:13})),{width:16}];
+  const B = {top:thin,bottom:thin,left:thin,right:thin};
+  let r = ws.addRow(head);
+  for(let c=1;c<=head.length;c++){ const cell = r.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:11}; cell.border = B; }
+  const g = {}; for(const n of list) (g[monthOf(n)] ||= []).push(n);
+  const s2 = (ls,f) => +ls.reduce((t,n)=>t+(f(n)||0),0).toFixed(2);
+  const tot = n => RET.reduce((t,[k])=>t+(n.ret[k]||0),0);
+  const r0 = r.number + 1;
+  for(const m of Object.keys(g).sort()){
+    const ls = g[m];
+    r = ws.addRow([compLabel(m), ls.length, s2(ls,n=>n.valor), ...RET.map(([k])=>s2(ls,n=>n.ret[k])), s2(ls,tot)]);
+    styleRow(r,1,head.length,{border:B});
+  }
+  const r1 = r.number, L = i => String.fromCharCode(64+i);
+  r = ws.addRow(['TOTAL', {formula:`SUM(B${r0}:B${r1})`, result:list.length}, ...[n=>n.valor, ...RET.map(([k])=>n=>n.ret[k]), tot].map((f,i)=>({formula:`SUM(${L(i+3)}${r0}:${L(i+3)}${r1})`, result:s2(list,f)}))]);
+  styleRow(r,1,head.length,{border:B, bold:true, fill:'FBE5D6'});
+  for(let i=r0;i<=r.number;i++) for(let c=3;c<=head.length;c++) ws.getRow(i).getCell(c).numFmt = '#,##0.00;-#,##0.00;"-"';
+}
 function abaClassificacao(wb, list){
   const ws = wb.addWorksheet('Classificação INFRA-REC', {views:[{state:'frozen', ySplit:1, showGridLines:false}]});
   const head = ['EMPRESA (TOMADOR)','PREFEITURA','NF','EMISSÃO','PRESTADOR','CÓDIGO DE TRIBUTAÇÃO','DESCRIÇÃO DO SERVIÇO','VALOR NF','TIPO','POR QUE'];
@@ -2183,13 +2214,23 @@ async function makeXlsx(escolhidas, clientesSel){
     ws.columns = [{width:30},{width:34},{width:12},{width:9},{width:14},{width:15},...Array(RET.length).fill({width:9}),...Array(RET.length).fill({width:12}),{width:13}];
     const COLS = 7 + RET.length*2, R0 = 7 + RET.length, L = i => String.fromCharCode(64+i);
     // padrão: um bloco por prefeitura; dentro dele as notas ficam agrupadas por empresa tomadora, com 2 linhas entre uma empresa e outra
+    // no CONTROLE: primeiro separa por competência (mês de emissão), depois o padrão por prefeitura
+    const porMes = {}; for(const n of notas){ (porMes[modoCtrl ? monthOf(n) : ''] ||= []).push(n); }
+    for(const mes of Object.keys(porMes).sort()){
+    if(modoCtrl){
+      const tr = ws.addRow(['COMPETÊNCIA '+compLabel(mes)]); ws.mergeCells(tr.number,1,tr.number,COLS);
+      for(let c=1;c<=COLS;c++){ const cell = tr.getCell(c); cell.fill = FILL('843C0C'); cell.font = {bold:true, color:{argb:'FFFFFFFF'}, name:'Calibri', size:13}; cell.alignment = {horizontal:'center', vertical:'middle'}; }
+      tr.height = 24; ws.addRow([]);
+    }
     const groups = {}, names = {};
-    for(const n of notas){ const nm = nomeMun(n) || 'Município não identificado'; const k = munChave(n); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
+    for(const n of porMes[mes]){ const nm = nomeMun(n) || 'Município não identificado'; const k = munChave(n); if(!names[k] || /[À-ú]/.test(nm)) names[k] = nm; (groups[k]=groups[k]||[]).push(n); }
     for(const k of Object.keys(groups).sort((a,b)=>a.localeCompare(b,'pt-BR'))){
       blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET);
     }
+    }
     };
     const RETS = modoCtrl ? RET_TODAS.filter(([k]) => ctrlRet.has(k)) : RET_TODAS;
+    if(modoCtrl) abaResumoComp(wb, list, RETS);
     abaRetencoes(modoCtrl ? 'CONTROLE retenções' : 'Retenções bruta', list, RETS);
     abaClassificacao(wb, list);
     const comIss = list.filter(n => (n.ret.iss||0) > 0);
@@ -2423,7 +2464,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-14-1';
+const BUILD = '2026-12-14-2';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
