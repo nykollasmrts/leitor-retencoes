@@ -168,6 +168,21 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
 .tab{border:none;border-radius:8px 8px 0 0;background:transparent;color:var(--muted);padding:10px 16px;font:600 15px var(--f-display);margin-bottom:-2px;border-bottom:3px solid transparent;white-space:nowrap}
 .tab:hover{color:var(--ink);border-color:transparent}
 .tab.on{color:var(--ink);border-bottom-color:var(--orange)}
+.tab.ctrl{margin-left:auto;color:var(--ret);letter-spacing:.06em}
+.tab.ctrl.on{color:var(--ret);border-bottom-color:var(--ret);background:var(--ret-soft)}
+.impctrl{display:flex;gap:8px;align-items:center;font-size:14px;cursor:pointer;flex-basis:100%;color:var(--muted)}
+.impctrl input{width:18px;height:18px;accent-color:var(--orange)}
+.drop.ctrl{border-color:var(--ret);background:var(--ret-soft)}
+.drop.ctrl .impctrl{color:var(--ret);font-weight:600}
+.ctrlbox{border:1px solid var(--ret);background:var(--ret-soft);border-radius:12px;padding:14px 16px;display:grid;gap:10px}
+.ctrlbox b{color:var(--ret);font-family:var(--f-display);font-size:16px}
+.ctrlbox p{margin:0;font-size:14px;color:var(--ink)}
+.ctrlret{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ctrlret .lb{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-family:var(--f-mono);margin-right:4px}
+.ctrlret label{display:flex;gap:6px;align-items:center;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:5px 12px;font-size:14px;cursor:pointer}
+.ctrlret label:has(input:checked){border-color:var(--ret);color:var(--ret);font-weight:600}
+.ctrlret input{accent-color:var(--orange)}
+.ntable td.off,.ntable th.off{opacity:.35}
 .tabpanel{display:grid;gap:22px}
 .pfilters{display:flex;flex-wrap:wrap;gap:12px}
 .fld{display:grid;gap:4px;min-width:0}
@@ -300,6 +315,7 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
       <button type="button" id="addManual">+ Adicionar nota manualmente</button>
       <button type="button" id="clearAll">Excluir notas do mês</button>
     </div>
+    <label class="impctrl" title="As notas importadas vão para a aba CONTROLE: ficam fora das notas do mês e servem só para o relatório de retenções de competências antigas"><input type="checkbox" id="impCtrl"> Importar para o CONTROLE (nota de competência antiga, fora do mês)</label>
   </section>
 
   <div class="errors" id="errors" hidden></div>
@@ -321,8 +337,14 @@ mark.hl{background:#ffe08a;color:inherit;border-radius:2px;padding:0 1px}
     <button type="button" role="tab" id="tb-painel" aria-selected="false" aria-controls="tabPainel" class="tab">Painel por prefeitura</button>
     <button type="button" role="tab" id="tb-relacao" aria-selected="false" aria-controls="tabRelacao" class="tab">Relação de notas</button>
     <button type="button" role="tab" id="tb-renomear" aria-selected="false" aria-controls="tabRenomear" class="tab">Renomear notas</button>
+    <button type="button" role="tab" id="tb-controle" aria-selected="false" aria-controls="tabNotas" class="tab ctrl">CONTROLE</button>
   </div>
   <div id="tabNotas" class="tabpanel" role="tabpanel" aria-labelledby="tb-notas">
+  <section class="ctrlbox" id="ctrlBox" hidden>
+    <div><b>CONTROLE · competências antigas</b>
+    <p>Estas notas ficam fora das notas do mês, do Painel e da Relação. Servem só para o relatório das retenções. Para mandar uma nota daqui para o mês (ou do mês para cá), use o ✎ da nota.</p></div>
+    <div class="ctrlret" id="ctrlRet"><span class="lb">Retenções para verificar</span></div>
+  </section>
   <section class="totals" id="totals" aria-label="Totais retidos"></section>
 
   <section class="notescard">
@@ -1280,8 +1302,13 @@ const MESES = ['janeiro','fevereiro','março','abril','maio','junho','julho','ag
 const monthLabel = m => m==='sem-data' ? 'Sem data' : MESES[+m.slice(5)-1].replace(/^./,c=>c.toUpperCase())+' de '+m.slice(0,4);
 let curMonth = 'all';
 const monthNotes = () => curMonth==='all' ? allNotes() : allNotes().filter(n=>monthOf(n)===curMonth);
-const allNotes = () => notes;
-const KEEP = ['uid','fonte','arq','tipo','manual','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
+let modoCtrl = false;   // aba CONTROLE: só as notas marcadas como controle (competências antigas)
+const allNotes = () => notes.filter(n => !n.controle === !modoCtrl);
+let ctrlRet = new Set(['iss','pis','cofins','csll','irrf','inss']);
+try{ const v = JSON.parse(localStorage.getItem('leitor-controle-ret')||'null'); if(Array.isArray(v) && v.length) ctrlRet = new Set(v); }catch(e){}
+/* retenções que contam: todas nas notas do mês; no CONTROLE, só as escolhidas */
+const TX = () => modoCtrl ? TAXES.filter(([k]) => ctrlRet.has(k)) : TAXES;
+const KEEP = ['uid','controle','fonte','arq','tipo','manual','editada','file','src','kind','checks','info','ret','num','date','prest','prestDoc','tom','tomDoc','valor','liq','mun','aliq','base','ia','page','addedAt','item','analisada','reg','desc','tomCep','tomEnd','obraEnd','obraCep','cObra'];
 const pack = n => { const o = {}; for(const k of KEEP) if(n[k]!==undefined) o[k]=n[k]; return o; };
 
 /* ---------- base compartilhada (Supabase): login, gravação nota a nota e tempo real ---------- */
@@ -1435,11 +1462,12 @@ function persist(){
 }
 function refreshMonths(prefer){
   const sel = $('mes'); const counts = {};
-  for(const n of notes){ const m = monthOf(n); counts[m] = (counts[m]||0)+1; }
+  const base = allNotes();
+  for(const n of base){ const m = monthOf(n); counts[m] = (counts[m]||0)+1; }
   const months = Object.keys(counts).sort().reverse();
   if(prefer && counts[prefer]) curMonth = prefer;
   if(curMonth!=='all' && !counts[curMonth]) curMonth = months[0] || 'all';
-  sel.innerHTML = months.map(m=>`<option value="${m}">${monthLabel(m)} · ${counts[m]} nota${counts[m]>1?'s':''}</option>`).join('') + `<option value="all">Todos os meses · ${notes.length} nota${notes.length===1?'':'s'}</option>`;
+  sel.innerHTML = months.map(m=>`<option value="${m}">${monthLabel(m)} · ${counts[m]} nota${counts[m]>1?'s':''}</option>`).join('') + `<option value="all">Todos os meses · ${base.length} nota${base.length===1?'':'s'}</option>`;
   sel.value = curMonth;
   $('clearAll').textContent = curMonth==='all' ? 'Excluir todas as notas' : 'Excluir notas do mês';
 }
@@ -1464,7 +1492,7 @@ $('clearAll').addEventListener('click', () => {
 $('addManual').addEventListener('click', () => {
   const hoje = new Date();
   const mes = curMonth !== 'all' && curMonth !== 'sem-data' ? curMonth : `${hoje.getFullYear()}-${String(hoje.getMonth()+1).padStart(2,'0')}`;
-  const n = {file:'(lançada à mão)', src:'Manual', kind:'manual', manual:true, editada:true, checks:[], info:[], ret:{}, date:`${mes}-01`, valor:0, liq:0};
+  const n = {file:'(lançada à mão)', src:'Manual', kind:'manual', manual:true, ...(modoCtrl?{controle:true}:{}), editada:true, checks:[], info:[], ret:{}, date:`${mes}-01`, valor:0, liq:0};
   n.id = ++noteSeq; n.addedAt = new Date().toISOString(); n.analisada = true;
   notes.push(n); curMonth = mes; $('busca').value = ''; $('filter').value = 'all'; if($('fPref')) $('fPref').value = '';
   editId = n.id; refreshMonths(mes); render();
@@ -1590,6 +1618,7 @@ async function handleFiles(list){
   warnLog = []; failed = [];
   const warn = m => warnLog.push(m);
   list = await expandZips(list, warn);
+  const ctrlImp = $('impCtrl').checked;
   let k = 0, totAdd = 0, totSkip = 0, totUpd = 0;
   for(const f of list){
     k++; if(list.length > 1) progress(`Lendo arquivo ${k} de ${list.length}: ${f.name}…`);
@@ -1609,7 +1638,7 @@ async function handleFiles(list){
       const m = String(e && e.message || '');
       warn(`${f.name}: ${/Invalid PDF|PDF header|bad XRef|corrupt/i.test(m) ? 'o PDF está corrompido ou incompleto. Baixe a nota de novo' : /password/i.test(m) ? 'o PDF tem senha' : (m || 'não deu para ler')}`);
     }
-    got.forEach(n=>{ n.fileObj = f; });
+    got.forEach(n=>{ n.fileObj = f; if(ctrlImp) n.controle = true; else delete n.controle; });
     const r = addNotes(got);
     if(await guardarArquivo(r.afetadas, f)) persist(); totAdd += r.added; totSkip += r.skipped; totUpd += r.updated;
     if((!got.length || warnLog.length > before) && !/\.zip$/i.test(f.name)) if(!failed.includes(f)) failed.push(f);
@@ -1629,7 +1658,7 @@ async function handleFiles(list){
   const dlf = $('dlFailed'); if(dlf) dlf.onclick = () => downloadFiles(failed, 'notas-nao-lidas');
   const rtf = $('retryFailed'); if(rtf) rtf.onclick = () => { const fs = [...failed]; $('errors').hidden = true; handleFiles(fs); };
   render();
-  if(totAdd || totSkip || totUpd) toast(`${totAdd} nota${totAdd===1?'':'s'} adicionada${totAdd===1?'':'s'}${curMonth!=='all'?' em '+monthLabel(curMonth).toLowerCase():''}${totUpd?` · ${totUpd} já estava${totUpd>1?'m':''} salva${totUpd>1?'s':''} e ${totUpd>1?'foram lidas':'foi lida'} de novo`:''}${totSkip?` · ${totSkip} corrigida${totSkip>1?'s':''} à mão no ✎ ${totSkip>1?'foram mantidas':'foi mantida'} (exclua para ler de novo)`:''}.`);
+  if(totAdd || totSkip || totUpd) toast(`${totAdd} nota${totAdd===1?'':'s'} adicionada${totAdd===1?'':'s'}${ctrlImp ? ' ao CONTROLE' : curMonth!=='all'?' em '+monthLabel(curMonth).toLowerCase():''}${totUpd?` · ${totUpd} já estava${totUpd>1?'m':''} salva${totUpd>1?'s':''} e ${totUpd>1?'foram lidas':'foi lida'} de novo`:''}${totSkip?` · ${totSkip} corrigida${totSkip>1?'s':''} à mão no ✎ ${totSkip>1?'foram mantidas':'foi mantida'} (exclua para ler de novo)`:''}.`);
 }
 
 /* ---------- duplicadas e exclusão ---------- */
@@ -1642,7 +1671,7 @@ const dupKey = n => {
 };
 function computeDups(){
   dupIds = new Set(); const seen = {};
-  for(const n of notes){ const k = dupKey(n); if(seen[k]) dupIds.add(n.id); else seen[k] = n.id; }   // a primeira fica, as repetidas são marcadas
+  for(const n of allNotes()){ const k = dupKey(n); if(seen[k]) dupIds.add(n.id); else seen[k] = n.id; }   // a primeira fica, as repetidas são marcadas
 }
 let lastRemoved = null;
 function removeNotes(ids, msg){
@@ -1658,7 +1687,7 @@ function undoRemove(){
 }
 
 /* ---------- tela ---------- */
-const hasRet = n => TAXES.some(([k])=>n.ret[k]>0);
+const hasRet = n => TX().some(([k])=>n.ret[k]>0);
 function status(n){ if(n.checks.length) return 'chk'; return hasRet(n)?'ret':'none'; }
 
 function render(){
@@ -1701,16 +1730,17 @@ function renderTable(){
   const comRet = notes.filter(hasRet).length;
   const nChk = new Set(notes.filter(n=>n.checks.length && n.fileObj).map(n=>n.fileObj)).size;
   $('dlCheck').hidden = !nChk; $('dlCheck').textContent = nChk>1 ? `Baixar ${nChk} notas para conferir` : 'Baixar nota para conferir';
-  $('count').textContent = q ? 'Resultado da pesquisa' : curMonth==='all' ? 'Notas de todos os meses' : 'Notas de '+monthLabel(curMonth).toLowerCase();
-  const somaRet = notes.reduce((t,n)=>t+TAXES.reduce((u,[k])=>u+(n.ret[k]||0),0),0);
-  $('countSub').textContent = notes.length ? `${brl(somaRet)} retidos em ${comRet} de ${notes.length} nota${notes.length>1?'s':''}` : 'Nenhuma nota neste mês ainda';
+  $('count').textContent = (modoCtrl ? 'CONTROLE · ' : '') + (q ? 'Resultado da pesquisa' : curMonth==='all' ? 'Notas de todos os meses' : 'Notas de '+monthLabel(curMonth).toLowerCase());
+  renderCtrlBox();
+  const somaRet = notes.reduce((t,n)=>t+TX().reduce((u,[k])=>u+(n.ret[k]||0),0),0);
+  $('countSub').textContent = notes.length ? `${brl(somaRet)} retidos em ${comRet} de ${notes.length} nota${notes.length>1?'s':''}` : (modoCtrl ? 'Nenhuma nota no CONTROLE ainda: marque “Importar para o CONTROLE” e envie as notas' : 'Nenhuma nota neste mês ainda');
   const cnt = {all:notes.length, ret:comRet, none:notes.length-comRet, chk:notes.filter(n=>n.checks.length).length, dup:notes.filter(n=>dupIds.has(n.id)).length, infra:notes.filter(n=>tipoDe(n)==='infra').length, rec:notes.filter(n=>tipoDe(n)==='rec').length};
   const lbl = {all:'Todas', ret:'Com retenção', none:'Sem retenção', chk:'Para conferir', dup:'Duplicadas', infra:'INFRA', rec:'REC'};
   const fv = $('filter').value;
   $('seg').innerHTML = Object.keys(lbl).filter(v => v==='all'||v==='ret'||v==='none'||v==='infra'||v==='rec'||cnt[v]>0||v===fv)
     .map(v=>`<button type="button" role="radio" data-v="${v}" aria-checked="${v===fv}">${v==='all'||v==='none'?'':'<span class="dot"></span>'}${lbl[v]}<span class="c">${cnt[v]}</span></button>`).join('');
 
-  $('totals').innerHTML = TAXES.map(([k,l])=>{
+  $('totals').innerHTML = TX().map(([k,l])=>{
     const tot = notes.reduce((s,n)=>s+(n.ret[k]||0),0);
     const qtd = notes.filter(n=>n.ret[k]>0).length;
     return `<div class="tot ${tot>0?'has':''}"><span class="k">${l} retido</span><span class="v">${brl(tot)}</span><span class="n">${qtd?`${qtd} nota${qtd>1?'s':''}`:'Nenhuma nota'}</span></div>`;
@@ -1732,6 +1762,7 @@ function renderTable(){
       n.ia?'<span class="pill ia">Lida '+(n.src==='PDF'?'do PDF':'da imagem')+'</span>':''
     ].join('');
     const cells = TAXES.map(([k,l])=>{ const v=n.ret[k]||0;
+      if(modoCtrl && !ctrlRet.has(k)) return `<td class="num dash off" data-label="${l}">${v>0?brl(v):'—'}</td>`;
       return v>0?`<td class="num" data-label="${l}"><span class="retv">${brl(v)}</span><span class="pct">${pct(v,n.valor)}</span></td>`:`<td class="num dash" data-label="${l}">—</td>`; }).join('');
     const liq = n.liq || (n.valor ? n.valor - TAXES.reduce((s,[k])=>s+(n.ret[k]||0),0) : 0);
     return `<tr>
@@ -1741,7 +1772,8 @@ function renderTable(){
       <td class="num" data-label="Valor serviço">${brl(n.valor)}</td>${cells}<td class="num" data-label="Líquido">${liq?brl(liq):'—'}</td><td class="act"><button type="button" class="del" data-rean="${n.id}" title="Analisar esta nota de novo" aria-label="Analisar nota ${esc(n.num||'')} de novo">↻</button><button type="button" class="del" data-edit="${n.id}" title="Corrigir esta nota" aria-label="Corrigir nota ${esc(n.num||'')}">✎</button><button type="button" class="del" data-del="${n.id}" title="Excluir esta nota" aria-label="Excluir nota ${esc(n.num||'')}">×</button></td></tr>${editId===n.id?editorRow(n):''}`;
   }).join('');
   const sum = k => shown.reduce((s,n)=>s+(n.ret[k]||0),0);
-  $('foot').innerHTML = `<tr><td colspan="3" class="ftl">Total das notas exibidas</td><td class="num" data-label="Valor serviço">${brl(shown.reduce((s,n)=>s+(n.valor||0),0))}</td>${TAXES.map(([k,l])=>`<td class="num" data-label="${l}">${brl(sum(k))}</td>`).join('')}<td></td><td></td></tr>`;
+  $('foot').innerHTML = `<tr><td colspan="3" class="ftl">Total das notas exibidas</td><td class="num" data-label="Valor serviço">${brl(shown.reduce((s,n)=>s+(n.valor||0),0))}</td>${TAXES.map(([k,l])=>`<td class="num${modoCtrl && !ctrlRet.has(k)?' off':''}" data-label="${l}">${modoCtrl && !ctrlRet.has(k)?'—':brl(sum(k))}</td>`).join('')}<td></td><td></td></tr>`;
+  document.querySelectorAll('.ntable thead th').forEach((th,i) => { const k = i>=4 && i<10 ? TAXES[i-4][0] : null; th.classList.toggle('off', !!(k && modoCtrl && !ctrlRet.has(k))); });
 }
 
 function tsv(){
@@ -1839,18 +1871,42 @@ function renderPainel(){
   $('pFoot').innerHTML = rows.length ? `<tr><td>Total</td><td class="num">${S(r=>r.notas)}</td><td class="num">${brl(S(r=>r.valor))}</td>${PK.map(x=>`<td class="num">${brl(S(r=>r.ret[x]))}</td>`).join('')}<td class="num">${brl(S(r=>r.tot))}</td></tr>` : '';
 }
 
+const mesPorModo = {};   // cada aba (mês / CONTROLE) lembra o mês escolhido
 function showTab(which){
-  abaAtual = ['notas','painel','relacao','renomear'].includes(which) ? which : 'notas';
+  abaAtual = ['notas','painel','relacao','renomear','controle'].includes(which) ? which : 'notas';
   painelOn = abaAtual==='painel';
+  const ctrl = abaAtual==='controle';
   const P = {notas:'tabNotas', painel:'tabPainel', relacao:'tabRelacao', renomear:'tabRenomear'};
-  for(const [k,id] of Object.entries(P)){ const on = k===abaAtual; $(id).hidden = !on; $('tb-'+k).classList.toggle('on', on); $('tb-'+k).setAttribute('aria-selected', on); }
+  for(const [k,id] of Object.entries(P)){ const on = k===abaAtual || (ctrl && k==='notas'); $(id).hidden = !on; $('tb-'+k).classList.toggle('on', k===abaAtual); $('tb-'+k).setAttribute('aria-selected', k===abaAtual); }
+  $('tb-controle').classList.toggle('on', ctrl); $('tb-controle').setAttribute('aria-selected', ctrl);
   try{ localStorage.setItem('leitor-aba', abaAtual); }catch(e){}
+  if(ctrl !== modoCtrl){
+    mesPorModo[modoCtrl] = curMonth; modoCtrl = ctrl; if(mesPorModo[ctrl]) curMonth = mesPorModo[ctrl]; editId = null; $('busca').value = ''; $('filter').value = 'all'; if($('fPref')) $('fPref').value = '';
+    $('impCtrl').checked = ctrl; $('drop').classList.toggle('ctrl', ctrl);
+    refreshMonths(); renderTable();
+  }
   renderPainel(); renderRelacao();
 }
 $('tb-notas').addEventListener('click', ()=>showTab('notas'));
 $('tb-painel').addEventListener('click', ()=>showTab('painel'));
 $('tb-relacao').addEventListener('click', ()=>showTab('relacao'));
 $('tb-renomear').addEventListener('click', ()=>showTab('renomear'));
+$('tb-controle').addEventListener('click', ()=>showTab('controle'));
+$('impCtrl').addEventListener('change', e => $('drop').classList.toggle('ctrl', e.target.checked));
+function renderCtrlBox(){
+  const box = $('ctrlBox'); if(!box) return; box.hidden = !modoCtrl; if(!modoCtrl) return;
+  const nomes = {iss:'ISS',pis:'PIS',cofins:'COFINS',csll:'CSLL',irrf:'IRRF',inss:'INSS'};
+  const el = $('ctrlRet');
+  if(!el.querySelector('input')) el.insertAdjacentHTML('beforeend', Object.entries(nomes).map(([k,l])=>`<label><input type="checkbox" value="${k}">${l}</label>`).join('') + '<button type="button" class="mini" id="ctrlTodas">Todas</button>');
+  for(const c of el.querySelectorAll('input')) c.checked = ctrlRet.has(c.value);
+}
+$('ctrlRet').addEventListener('change', () => {
+  const marc = [...$('ctrlRet').querySelectorAll('input:checked')].map(c=>c.value);
+  if(!marc.length){ toast('Deixe pelo menos uma retenção marcada.'); renderCtrlBox(); return; }
+  ctrlRet = new Set(marc); try{ localStorage.setItem('leitor-controle-ret', JSON.stringify(marc)); }catch(e){}
+  renderTable();
+});
+$('ctrlRet').addEventListener('click', e => { if(e.target.id!=='ctrlTodas') return; ctrlRet = new Set(TAXES.map(t=>t[0])); try{ localStorage.removeItem('leitor-controle-ret'); }catch(e){} renderTable(); });
 $('pCliente').addEventListener('change', renderPainel);
 $('pTrib').addEventListener('change', renderPainel);
 $('pPrefTodas').addEventListener('change', e => { pPrefSel = e.target.checked ? null : new Set(); renderPainel(); });   // marca tudo / desmarca tudo
@@ -1891,6 +1947,7 @@ function editorRow(n){
       ${f('prest','Prestador',n.prest||'','wide')}${f('prestDoc','CNPJ prestador',fmtDoc(n.prestDoc))}
       ${f('tom','Tomador',n.tom||'','wide')}${f('tomDoc','CNPJ tomador',fmtDoc(n.tomDoc))}
       <label class="ef"><span>Tipo (relatórios)</span><select id="ed-tipo"><option value=""${!n.tipo?' selected':''}>Automático (${TIPO_NOME[tipoAuto(n)]})</option><option value="infra"${n.tipo==='infra'?' selected':''}>INFRA – infraestrutura</option><option value="rec"${n.tipo==='rec'?' selected':''}>REC – receita</option></select></label>
+      <label class="ef"><span>Competência</span><select id="ed-ctrl"><option value=""${!n.controle?' selected':''}>Notas do mês</option><option value="1"${n.controle?' selected':''}>CONTROLE (competência antiga)</option></select></label>
       <label class="ef wide"><span>Regime do prestador</span><select id="ed-reg">${Object.entries(REG_NOME).map(([v,l])=>`<option value="${v}"${(n.reg||'')===v?' selected':''}>${l}</option>`).join('')}</select></label>
       ${f('item','Código de tributação',fmtItem(n.item)||'')}${f('aliq','Alíquota ISS (%)',n.aliq?String(n.aliq).replace('.',','):'')}
       ${f('valor','Valor do serviço',moneyIn(n.valor))}${f('liq','Valor líquido',moneyIn(n.liq))}
@@ -1907,12 +1964,14 @@ $('rows').addEventListener('submit', e => {
   n.prestDoc = g('prestDoc').replace(/\D/g,''); n.tomDoc = g('tomDoc').replace(/\D/g,'');
   const dt = g('date').match(/(\d{2})\/(\d{2})\/(\d{4})/); n.date = dt ? `${dt[3]}-${dt[2]}-${dt[1]}` : g('date');
   n.reg = g('reg'); n.tipo = g('tipo') || undefined; if(!n.tipo) delete n.tipo;
+  const eraCtrl = !!n.controle; if(g('ctrl')) n.controle = true; else delete n.controle; const moveu = eraCtrl !== !!n.controle;
   n.item = g('item').replace(/[^\d.]/g,''); { const a = num(g('aliq').replace('%','')); if(a) n.aliq = a; }
   if(!n.liq && n.valor) n.liq = +(n.valor - TAXES.reduce((t,[k])=>t+(n.ret[k]||0),0)).toFixed(2);   // líquido em branco: calcula
   n.valor = num(g('valor')); n.liq = num(g('liq')); if(!n.base || n.base===n.valor) n.base = n.valor;
   for(const [k] of TAXES) n.ret[k] = num(g(k));
   const a = analisar(n); n.checks = a.warn; n.info = a.info; n.editada = true; n.analisada = true;
   editId = null; refreshMonths(); render(); persist();
+  if(moveu){ toast(`Nota ${n.num||''} movida para ${n.controle ? 'o CONTROLE' : 'as notas do mês'}.`); return; }
   toast(`Nota ${n.num||''} ${n.manual?'salva':'corrigida'}${a.warn.length ? ' · ainda há '+a.warn.length+' ponto'+(a.warn.length>1?'s':'')+' para conferir' : ''}.`);
 });
 $('rows').addEventListener('click', e => {
@@ -2097,7 +2156,7 @@ function abrirEscolhaPrefeituras(){
   const list = monthNotes().filter(hasRet);
   if(!list.length){ toast('Nenhuma nota com retenção para colocar na planilha.'); return; }
   const g = {};
-  for(const n of list){ const k = munChave(n); const nm = nomeMun(n) || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TAXES.reduce((t,[x])=>t+(n.ret[x]||0),0); }
+  for(const n of list){ const k = munChave(n); const nm = nomeMun(n) || 'Município não identificado'; const o = g[k] ||= {nome:nm, notas:0, ret:0}; if(/[À-ú]/.test(nm)) o.nome = nm; o.notas++; o.ret += TX().reduce((t,[x])=>t+(n.ret[x]||0),0); }
   const itens = Object.entries(g).sort((a,b)=>a[1].nome.localeCompare(b[1].nome,'pt-BR'));
   const dlg = $('dlgPref');
   const gc = {};
@@ -2130,16 +2189,18 @@ async function makeXlsx(escolhidas, clientesSel){
       blockISS(ws, names[k], groups[k].sort((a,b)=>(a.tom||'').localeCompare(b.tom||'','pt-BR') || ((+toDate(a.date)||0)-(+toDate(b.date)||0)) || String(a.num||'').localeCompare(String(b.num||''),'pt-BR',{numeric:true})), RET);
     }
     };
-    abaRetencoes('Retenções bruta', list, RET_TODAS);
+    const RETS = modoCtrl ? RET_TODAS.filter(([k]) => ctrlRet.has(k)) : RET_TODAS;
+    abaRetencoes(modoCtrl ? 'CONTROLE retenções' : 'Retenções bruta', list, RETS);
     abaClassificacao(wb, list);
     const comIss = list.filter(n => (n.ret.iss||0) > 0);
-    if(comIss.length) abaRetencoes('Retenções-ISS', comIss, [['iss','ISS']]);
+    if(comIss.length && (!modoCtrl || (ctrlRet.has('iss') && RETS.length > 1))) abaRetencoes('Retenções-ISS', comIss, [['iss','ISS']]);
     centralizar(wb);
     const buf = await wb.xlsx.writeBuffer();
     const umaPref = escolhidas && escolhidas.size === 1 ? '-' + ((list[0].mun||'municipio').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-|-$/g,'').toLowerCase()) : '';
     const d = new Date(); const fname = curMonth!=='all' && curMonth!=='sem-data' ? `retencoes${umaPref}-${curMonth.slice(5)}-${curMonth.slice(0,4)}-${hhmm()}.xlsx` : `retencoes-${String(d.getDate()).padStart(2,'0')}-${String(d.getMonth()+1).padStart(2,'0')}-${d.getFullYear()}-${hhmm()}.xlsx`;
     const blob = new Blob([buf], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
-    if(await saveBlob(blob, fname)) toast('Planilha baixada: '+fname);
+    const nome = (modoCtrl ? 'CONTROLE-' + RETS.map(r=>r[1]).join('-') + '-' : '') + fname;
+    if(await saveBlob(blob, nome)) toast('Planilha baixada: '+nome);
   }catch(e){ toast(e.message||'Não foi possível gerar a planilha.'); }
   finally{ btn.disabled = false; btn.textContent = 'Gerar planilha Excel'; }
 }
@@ -2362,7 +2423,7 @@ $('rnBaixar').addEventListener('click', async () => {
 });
 
 /* ---------- atualização automática: se o site tiver versão mais nova que a aberta, recarrega ---------- */
-const BUILD = '2026-12-10-1';
+const BUILD = '2026-12-14-1';
 async function checarVersao(){
   if(!location.protocol.startsWith('http')) return;
   try{
